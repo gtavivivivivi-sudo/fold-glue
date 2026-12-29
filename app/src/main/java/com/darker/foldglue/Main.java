@@ -28,61 +28,60 @@ public class Main extends Activity {
 
     private void menu() {
         Style st = new Style(this);
-        LinearLayout box = new LinearLayout(this);
+        LinearLayout box = new LinearLayout(st.c);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(48, 120, 48, 48);
         pin = getPreferences(0).getInt("code", 10_000_000 + new java.security.SecureRandom().nextInt(90_000_000));
         getPreferences(0).edit().putInt("code", pin).apply();
 
-        TextView title = new TextView(this);
+        TextView title = new TextView(st.c);
         title.setText("FoldGlue");
         title.setTextSize(32);
-        TextView info = new TextView(this);
+        TextView info = new TextView(st.c);
         info.setText("Код этого телефона (для B): " + pin);
-        EditText ip = new EditText(this);
+        EditText ip = new EditText(st.c);
         ip.setId(1);
         ip.setHint("Для B: IP телефона A");
-        EditText code = new EditText(this);
+        EditText code = new EditText(st.c);
         code.setId(2);
         code.setHint("Для B: код с телефона A");
         code.setInputType(2);
-        Button a = new Button(this);
+        Button a = st.button();
         a.setText("Я телефон A (левый)");
         a.setOnClickListener(v -> startServer());
-        Button bb = new Button(this);
+        Button bb = st.button();
         bb.setText("Я телефон B (правый)");
         bb.setOnClickListener(v -> {
             try { pin = Integer.parseInt(code.getText().toString()); }
             catch (NumberFormatException e) { toast("Введи код"); return; }
             view(ip.getText().toString().trim(), true);
         });
-        Switch dark = new Switch(this);
+        CompoundButton dark = st.toggle();
         dark.setText("Тёмная тема");
         dark.setChecked(st.dark);
         dark.setOnCheckedChangeListener((v, on) -> { Style.prefs(this).edit().putBoolean("dark", on).apply(); menu(); });
-        TextView label = new TextView(this);
+        TextView label = new TextView(st.c);
         label.setText("Дизайн");
-        for (View v : new View[]{title, info, a, ip, code, bb, dark, label}) add(box, v, st);
+        for (View v : new View[]{title, info, a, ip, code, bb, dark, label}) add(box, v);
         for (int i = 0; i < Style.NAMES.length; i++) {
             final int n = i;
-            RadioButton r = new RadioButton(this);
+            RadioButton r = st.radio();
             r.setText(Style.NAMES[i]);
             r.setChecked(st.kind == i);
             r.setOnClickListener(v -> { Style.prefs(this).edit().putInt("kind", n).apply(); menu(); });
-            add(box, r, st);
+            add(box, r);
         }
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(st.bg);
+        ScrollView scroll = new ScrollView(st.c);
+        scroll.setBackgroundColor(st.background());
         scroll.addView(box);
         setContentView(scroll);
-        getWindow().setStatusBarColor(st.bg);
-        getWindow().setNavigationBarColor(st.bg);
+        getWindow().setStatusBarColor(st.background());
+        getWindow().setNavigationBarColor(st.background());
         int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         getWindow().getInsetsController().setSystemBarsAppearance(st.dark ? 0 : light, light);
     }
 
-    private void add(LinearLayout box, View v, Style st) {
-        st.apply(v);
+    private void add(LinearLayout box, View v) {
         var lp = new LinearLayout.LayoutParams(-1, -2);
         lp.setMargins(0, 12, 0, 12);
         box.addView(v, lp);
@@ -128,9 +127,8 @@ public class Main extends Activity {
         String[] names = {"◀", "●", "✕"};
         for (int i = 0; i < 3; i++) {
             final int cmd = i;
-            Button btn = new Button(this);
+            Button btn = new Style(this).button();
             btn.setText(names[i]);
-            new Style(this).apply(btn);
             btn.setAlpha(0.5f);
             btn.setOnClickListener(v -> write(new byte[]{1, (byte) cmd}));
             buttons.addView(btn, new LinearLayout.LayoutParams(130, 110));
