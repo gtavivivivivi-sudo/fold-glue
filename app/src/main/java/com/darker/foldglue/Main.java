@@ -4,6 +4,7 @@ import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.media.*;
 import android.os.*;
 import android.view.*;
@@ -129,12 +130,17 @@ public class Main extends Activity {
         code.setInputType(2);
         add(box, ip);
         add(box, code);
+        LinearLayout found = new LinearLayout(st.c);
+        found.setOrientation(LinearLayout.VERTICAL);
+        add(box, big(st, "Искать телефон A", R.drawable.ic_recent, () -> search(st, found, ip)));
+        add(box, found);
+        search(st, found, ip);
         add(box, big(st, "Подключиться", R.drawable.ic_right, () -> {
             try { pin = Integer.parseInt(code.getText().toString()); }
             catch (NumberFormatException e) { toast("Введи код"); return; }
             String address = ip.getText().toString().trim();
             getPreferences(0).edit().putString("ip", address).apply();
-            view(address, true);
+            join(address);
         }));
         show(box, st, 1);
     }
@@ -173,21 +179,173 @@ public class Main extends Activity {
             return;
         }
         var args = new Shizuku.UserServiceArgs(new ComponentName(this, FoldService.class))
-                .daemon(false).processNameSuffix("fold").version(3);
+                .daemon(false).processNameSuffix("fold").version(4);
         Shizuku.bindUserService(args, new ServiceConnection() {
             @Override public void onServiceConnected(ComponentName n, IBinder binder) {
                 try {
-                    IFold.Stub.asInterface(binder).start(pin);
-                    view("127.0.0.1", false);
+                    IFold fold = IFold.Stub.asInterface(binder);
+                    fold.start(pin);
+                    waitForB(fold);
                 } catch (Exception e) { toast(e.toString()); }
             }
             @Override public void onServiceDisconnected(ComponentName n) { toast("Сервис отвалился"); }
         });
     }
 
-    private void view(String address, boolean isRight) {
+    private void search(Style st, LinearLayout found, EditText ip) {
+        found.removeAllViews();
+        new Thread(() -> {
+            var seen = new java.util.HashSet<String>();
+            try (DatagramSocket u = new DatagramSocket()) {
+                u.setBroadcast(true);
+                u.setSoTimeout(700);
+                var targets = new java.util.ArrayList<InetAddress>();
+                targets.add(InetAddress.getByName("255.255.255.255"));
+                for (var n : java.util.Collections.list(NetworkInterface.getNetworkInterfaces()))
+                    for (var a : n.getInterfaceAddresses()) if (a.getBroadcast() != null) targets.add(a.getBroadcast());
+                byte[] ask = "FOLD?".getBytes();
+                for (int round = 0; round < 3; round++) {
+                    for (var t : targets) {
+                        try { u.send(new DatagramPacket(ask, ask.length, t, FoldService.FIND_PORT)); }
+                        catch (IOException ignored) { }
+                    }
+                    try {
+                        while (true) {
+                            var p = new DatagramPacket(new byte[128], 128);
+                            u.receive(p);
+                            String text = new String(p.getData(), 0, p.getLength());
+                            String address = p.getAddress().getHostAddress();
+                            if (text.startsWith("FOLD!") && seen.add(address)) runOnUiThread(() ->
+                                    add(found, big(st, text.substring(5) + "  " + address, R.drawable.ic_left,
+                                            () -> ip.setText(address))));
+                        }
+                    } catch (SocketTimeoutException next) { }
+                }
+            } catch (IOException ignored) { }
+            if (seen.isEmpty()) runOnUiThread(() -> { if (found.isAttachedToWindow()) toast("Телефон A не найден. Он запущен и в той же сети?"); });
+        }).start();
+    }
+
+    private static class Rejected extends IOException { }
+
+    /** Рукопожатие: обе стороны называют метку, A проверяет код. */
+    private Socket handshake(String address) throws IOException {
+        Socket s = new Socket();
+        try {
+            s.connect(new InetSocketAddress(address, FoldService.PORT), 4000);
+            s.setSoTimeout(6000);
+            s.setTcpNoDelay(true);
+            var o = new DataOutputStream(s.getOutputStream());
+            o.writeInt(FoldService.MAGIC);
+            o.writeInt(pin);
+            var in = new DataInputStream(s.getInputStream());
+            if (in.readInt() != FoldService.MAGIC) throw new IOException("чужой сервер");
+            if (!in.readBoolean()) throw new Rejected();
+            s.setSoTimeout(0);
+            return s;
+        } catch (IOException e) {
+            s.close();
+            throw e;
+        }
+    }
+
+    private boolean joining;
+
+    private void join(String address) {
+        if (joining) return;
+        joining = true;
+        toast("Стучусь к A…");
+        new Thread(() -> {
+            try {
+                Socket s = handshake(address);
+                runOnUiThread(() -> { joining = false; view(address, !address.equals("127.0.0.1"), s); });
+            } catch (IOException e) {
+                runOnUiThread(() -> {
+                    joining = false;
+                    toast(e instanceof Rejected ? "A не принял код (после 5 ошибок ждать 5 минут)"
+                            : "Не достучался до " + address);
+                });
+            }
+        }).start();
+    }
+
+    private void waitForB(IFold fold) {
+        onStart = false;
+        Style st = new Style(this);
+        LinearLayout box = page(st, "Жду телефон B");
+        TextView info = new TextView(st.c);
+        info.setText("Код для B: " + pin);
+        info.setTextSize(24);
+        add(box, info);
+        add(box, new ProgressBar(st.c));
+        add(box, big(st, "Показать без B", R.drawable.ic_left, () -> join("127.0.0.1")));
+        show(box, st, 1);
+        box.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (!box.isAttachedToWindow() || alive) return;
+                try { if (fold.hasPeer()) join("127.0.0.1"); }
+                catch (RemoteException e) { toast("Сервис отвалился"); return; }
+                box.postDelayed(this, 500);
+            }
+        }, 500);
+    }
+
+    private View placeholder;
+    private Socket first;
+
+    private View makePlaceholder(Style st, int width) {
+        float d = getResources().getDisplayMetrics().density;
+        FrameLayout back = new FrameLayout(st.c);
+        // градиент рисуется по размеру экрана, растягивать нечего
+        back.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFF1A237E, 0xFF4527A0, 0xFF00695C}));
+        back.setClickable(true);
+        LinearLayout card = new LinearLayout(st.c);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        int pad = (int) (24 * d);
+        card.setPadding(pad, pad, pad, pad);
+        GradientDrawable frame = new GradientDrawable();
+        frame.setColor(0x33000000);
+        frame.setStroke((int) (2 * d), 0xCCFFFFFF);
+        frame.setCornerRadius(20 * d);
+        card.setBackground(frame);
+        ImageView picture = new ImageView(st.c);
+        picture.setImageResource(right ? R.drawable.ic_right : R.drawable.ic_left);
+        card.addView(picture, new LinearLayout.LayoutParams((int) (72 * d), (int) (72 * d)));
+        TextView text = new TextView(st.c);
+        text.setText("Твой девайс нашелся но еще не передал кадр!");
+        text.setTextColor(0xFFFFFFFF);
+        text.setTextSize(18);
+        text.setGravity(Gravity.CENTER);
+        card.addView(text);
+        back.addView(card, new FrameLayout.LayoutParams(width * 4 / 5, -2, Gravity.CENTER));
+        picture.animate().alpha(0.4f).setDuration(900).withEndAction(new Runnable() {
+            boolean dim;
+            @Override public void run() {
+                if (!picture.isAttachedToWindow()) return;
+                picture.animate().alpha(dim ? 0.4f : 1f).setDuration(900).withEndAction(this);
+                dim = !dim;
+            }
+        });
+        return back;
+    }
+
+    private void waiting(boolean show) {
+        runOnUiThread(() -> {
+            View v = placeholder;
+            if (v == null) return;
+            v.animate().cancel();
+            if (show) { v.setVisibility(View.VISIBLE); v.setAlpha(1); }
+            else v.animate().alpha(0).setDuration(300).withEndAction(() -> v.setVisibility(View.GONE));
+        });
+    }
+
+    private void view(String address, boolean isRight, Socket ready) {
+        if (alive) return;
         host = address;
         right = isRight;
+        first = ready;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().setDecorFitsSystemWindows(false);
         var bars = getWindow().getInsetsController();
@@ -200,6 +358,8 @@ public class Main extends Activity {
         root.addView(screen, new FrameLayout.LayoutParams(size.width() * 2, size.height()));
         if (right) screen.setTranslationX(-size.width());
         screen.setOnTouchListener((v, e) -> { send(e, v.getWidth(), v.getHeight()); return true; });
+        placeholder = makePlaceholder(new Style(this), size.width());
+        root.addView(placeholder, new FrameLayout.LayoutParams(-1, -1));
 
         Style st = new Style(this);
         LinearLayout buttons = new LinearLayout(st.c);
@@ -255,13 +415,11 @@ public class Main extends Activity {
     private void receive(Surface surface) {
         while (alive && surface.isValid()) {
             MediaCodec decoder = null;
-            boolean accepted = false;
-            try (Socket s = new Socket(host, FoldService.PORT)) {
+            Socket ready = first;
+            first = null;
+            try (Socket s = ready != null ? ready : handshake(host)) {
                 socket = s;
-                s.setTcpNoDelay(true);
-                DataOutputStream o = new DataOutputStream(s.getOutputStream());
-                o.writeInt(pin);
-                out = o;
+                out = new DataOutputStream(s.getOutputStream());
                 DataInputStream in = new DataInputStream(s.getInputStream());
                 MediaFormat f = MediaFormat.createVideoFormat("video/avc", FoldService.W, FoldService.H);
                 f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2_000_000);
@@ -272,10 +430,13 @@ public class Main extends Activity {
                 final MediaCodec d = decoder;
                 new Thread(() -> {
                     var info = new MediaCodec.BufferInfo();
+                    boolean shown = false;
                     try {
                         while (true) {
                             int i = d.dequeueOutputBuffer(info, 10_000);
-                            if (i >= 0) d.releaseOutputBuffer(i, true);
+                            if (i < 0) continue;
+                            d.releaseOutputBuffer(i, true);
+                            if (!shown) { shown = true; waiting(false); }
                         }
                     } catch (IllegalStateException stopped) { }
                 }).start();
@@ -283,20 +444,16 @@ public class Main extends Activity {
                 while (alive) {
                     byte[] data = new byte[in.readInt()];
                     in.readFully(data);
-                    accepted = true;
                     int i = d.dequeueInputBuffer(-1);
                     d.getInputBuffer(i).put(data);
                     d.queueInputBuffer(i, 0, data.length, System.nanoTime() / 1000, flags);
                     flags = 0;
                 }
-            } catch (EOFException e) {
-                if (right && !accepted) {
-                    alive = false;
-                    runOnUiThread(() -> { toast("A не принял код (после 5 ошибок ждать 5 минут)"); recreate(); });
-                }
-                SystemClock.sleep(1000);
+            } catch (Rejected e) {
+                alive = false;
+                runOnUiThread(() -> { toast("A не принял код"); recreate(); });
             } catch (Exception e) {
-                SystemClock.sleep(1000);
+                if (alive) { waiting(true); SystemClock.sleep(1000); }
             } finally {
                 out = null;
                 if (decoder != null) decoder.release();

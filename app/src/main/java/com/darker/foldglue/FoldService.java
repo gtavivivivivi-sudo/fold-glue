@@ -12,7 +12,8 @@ import java.util.concurrent.*;
 
 /** Работает в процессе Shizuku (uid shell): виртуальный экран, кодер, сервер, ввод. */
 public class FoldService extends IFold.Stub {
-    static final int W = 1440, H = 1600, PORT = 7345;
+    static final int W = 1440, H = 1600, PORT = 7345, FIND_PORT = 7346, MAGIC = 0x464F4C44;
+    private final java.util.concurrent.atomic.AtomicInteger peers = new java.util.concurrent.atomic.AtomicInteger();
     private final Context context;
     private final List<BlockingQueue<byte[]>> clients = new CopyOnWriteArrayList<>();
     private volatile byte[] config;
@@ -75,10 +76,27 @@ public class FoldService extends IFold.Stub {
                     catch (IOException e) { return; }
                 }
             }).start();
+            new Thread(this::answerSearch).start();
             started = true;
         } catch (Exception e) {
             throw new IllegalStateException(e.toString());
         }
+    }
+
+    @Override public boolean hasPeer() { return peers.get() > 0; }
+
+    /** Отвечает телефону B на поиск по локальной сети. */
+    private void answerSearch() {
+        try (DatagramSocket u = new DatagramSocket(FIND_PORT)) {
+            byte[] buf = new byte[64];
+            while (true) {
+                DatagramPacket in = new DatagramPacket(buf, buf.length);
+                u.receive(in);
+                if (!new String(buf, 0, in.getLength()).equals("FOLD?")) continue;
+                byte[] reply = ("FOLD!" + Build.MODEL).getBytes();
+                u.send(new DatagramPacket(reply, reply.length, in.getSocketAddress()));
+            }
+        } catch (IOException ignored) { }
     }
 
     private void pump() {
@@ -99,16 +117,25 @@ public class FoldService extends IFold.Stub {
     private void serve(Socket s, int pin) {
         BlockingQueue<byte[]> q = new LinkedBlockingQueue<>(60);
         Thread writer = null;
+        boolean remote = false;
         try (s) {
             s.setTcpNoDelay(true);
             DataInputStream in = new DataInputStream(s.getInputStream());
             DataOutputStream out = new DataOutputStream(s.getOutputStream());
             s.setSoTimeout(5000);
-            if (!allowed(in.readInt(), pin, s.getInetAddress().isLoopbackAddress()) || config == null) return;
+            if (in.readInt() != MAGIC) return;
+            boolean ok = allowed(in.readInt(), pin, s.getInetAddress().isLoopbackAddress());
+            out.writeInt(MAGIC);
+            out.writeBoolean(ok);
+            if (!ok) return;
             s.setSoTimeout(0);
+            for (int i = 0; config == null && i < 60; i++) SystemClock.sleep(50);
+            if (config == null) return;
             out.writeInt(config.length);
             out.write(config);
             clients.add(q);
+            remote = !s.getInetAddress().isLoopbackAddress();
+            if (remote) peers.incrementAndGet();
             writer = new Thread(() -> {
                 try {
                     while (true) {
@@ -130,6 +157,7 @@ public class FoldService extends IFold.Stub {
         } catch (Exception ignored) {
         } finally {
             clients.remove(q);
+            if (remote) peers.decrementAndGet();
             if (writer != null) writer.interrupt();
         }
     }
