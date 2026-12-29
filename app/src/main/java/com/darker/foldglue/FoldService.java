@@ -78,8 +78,10 @@ public class FoldService extends IFold.Stub {
             }).start();
             new Thread(this::answerSearch).start();
             started = true;
-        } catch (Exception e) {
-            throw new IllegalStateException(e.toString());
+        } catch (Throwable e) { // Error тоже ловим, иначе процесс молча умирает
+            var trace = new StringWriter();
+            (e.getCause() != null ? e.getCause() : e).printStackTrace(new PrintWriter(trace));
+            throw new IllegalStateException(trace.toString());
         }
     }
 

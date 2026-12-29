@@ -136,6 +136,16 @@ public class Main extends Activity {
         catch (ActivityNotFoundException e) { toast("Нечем открыть"); }
     }
 
+    /** Окно с ошибкой, текст можно скопировать. */
+    private void report(String error) {
+        String text = error + "\n\nAndroid " + Build.VERSION.RELEASE + ", " + Build.MANUFACTURER + " " + Build.MODEL
+                + (Shizuku.pingBinder() ? "\nShizuku API " + Shizuku.getVersion() + ", uid " + Shizuku.getUid() : "\nShizuku не запущен");
+        new AlertDialog.Builder(this).setTitle("Не запустилось").setMessage(text)
+                .setPositiveButton("Копировать", (d, w) -> getSystemService(ClipboardManager.class)
+                        .setPrimaryClip(ClipData.newPlainText("FoldGlue", text)))
+                .setNegativeButton("Закрыть", null).show();
+    }
+
     private void pageA() {
         if (!onStart) return;
         onStart = false;
@@ -217,15 +227,21 @@ public class Main extends Activity {
             return;
         }
         var args = new Shizuku.UserServiceArgs(new ComponentName(this, FoldService.class))
-                .daemon(false).processNameSuffix("fold").version(4);
+                .daemon(false).processNameSuffix("fold").version(5);
+        toast("Запускаю сервис…");
+        final boolean[] answered = {false};
+        host_.postDelayed(() -> {
+            if (!answered[0] && !isFinishing()) report("Сервис Shizuku не ответил за 10 секунд.");
+        }, 10_000);
         Shizuku.bindUserService(args, new ServiceConnection() {
             @Override public void onServiceConnected(ComponentName n, IBinder binder) {
+                answered[0] = true;
                 try {
                     IFold fold = IFold.Stub.asInterface(binder);
                     fold.start(pin);
                     if (test) join("127.0.0.1");
                     else waitForB(fold);
-                } catch (Exception e) { toast(e.toString()); }
+                } catch (Exception e) { report(e.toString()); }
             }
             @Override public void onServiceDisconnected(ComponentName n) { toast("Сервис отвалился"); }
         });
