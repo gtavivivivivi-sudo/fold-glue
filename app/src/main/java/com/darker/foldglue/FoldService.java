@@ -19,6 +19,19 @@ public class FoldService extends IFold.Stub {
     private MediaCodec encoder;
     private VirtualDisplay display;
     private long downTime;
+    // [0] из сети, [1] с самого телефона
+    private final int[] fails = new int[2];
+    private final long[] lockedUntil = new long[2];
+
+    /** 5 неверных кодов подряд: приём кодов закрыт на 5 минут. */
+    private synchronized boolean allowed(int got, int pin, boolean local) {
+        int k = local ? 1 : 0;
+        long now = SystemClock.elapsedRealtime();
+        if (now < lockedUntil[k]) return false;
+        if (got == pin) { fails[k] = 0; return true; }
+        if (++fails[k] >= 5) { fails[k] = 0; lockedUntil[k] = now + 300_000; }
+        return false;
+    }
     private boolean started;
 
     public FoldService(Context base) {
@@ -90,7 +103,9 @@ public class FoldService extends IFold.Stub {
             s.setTcpNoDelay(true);
             DataInputStream in = new DataInputStream(s.getInputStream());
             DataOutputStream out = new DataOutputStream(s.getOutputStream());
-            if (in.readInt() != pin || config == null) return;
+            s.setSoTimeout(5000);
+            if (!allowed(in.readInt(), pin, s.getInetAddress().isLoopbackAddress()) || config == null) return;
+            s.setSoTimeout(0);
             out.writeInt(config.length);
             out.write(config);
             clients.add(q);

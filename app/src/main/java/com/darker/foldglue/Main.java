@@ -31,8 +31,8 @@ public class Main extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(48, 120, 48, 48);
-        pin = getPreferences(0).getInt("pin", 1000 + new java.security.SecureRandom().nextInt(9000));
-        getPreferences(0).edit().putInt("pin", pin).apply();
+        pin = getPreferences(0).getInt("code", 10_000_000 + new java.security.SecureRandom().nextInt(90_000_000));
+        getPreferences(0).edit().putInt("code", pin).apply();
 
         TextView title = new TextView(this);
         title.setText("FoldGlue");
@@ -96,7 +96,7 @@ public class Main extends Activity {
             return;
         }
         var args = new Shizuku.UserServiceArgs(new ComponentName(this, FoldService.class))
-                .daemon(false).processNameSuffix("fold").version(1);
+                .daemon(false).processNameSuffix("fold").version(2);
         Shizuku.bindUserService(args, new ServiceConnection() {
             @Override public void onServiceConnected(ComponentName n, IBinder binder) {
                 try {
@@ -155,6 +155,7 @@ public class Main extends Activity {
     private void receive(Surface surface) {
         while (alive && surface.isValid()) {
             MediaCodec decoder = null;
+            boolean accepted = false;
             try (Socket s = new Socket(host, FoldService.PORT)) {
                 socket = s;
                 s.setTcpNoDelay(true);
@@ -182,11 +183,18 @@ public class Main extends Activity {
                 while (alive) {
                     byte[] data = new byte[in.readInt()];
                     in.readFully(data);
+                    accepted = true;
                     int i = d.dequeueInputBuffer(-1);
                     d.getInputBuffer(i).put(data);
                     d.queueInputBuffer(i, 0, data.length, System.nanoTime() / 1000, flags);
                     flags = 0;
                 }
+            } catch (EOFException e) {
+                if (right && !accepted) {
+                    alive = false;
+                    runOnUiThread(() -> { toast("A не принял код (после 5 ошибок ждать 5 минут)"); recreate(); });
+                }
+                SystemClock.sleep(1000);
             } catch (Exception e) {
                 SystemClock.sleep(1000);
             } finally {
