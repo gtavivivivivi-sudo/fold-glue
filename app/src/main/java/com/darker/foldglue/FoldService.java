@@ -1,4 +1,4 @@
-package fold.glue;
+package com.darker.foldglue;
 
 import android.content.*;
 import android.hardware.display.*;

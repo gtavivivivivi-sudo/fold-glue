@@ -1,4 +1,4 @@
-package fold.glue;
+package com.darker.foldglue;
 
 import android.app.*;
 import android.content.*;
@@ -23,16 +23,27 @@ public class Main extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        menu();
+    }
+
+    private void menu() {
+        Style st = new Style(this);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(48, 200, 48, 48);
+        box.setPadding(48, 120, 48, 48);
         pin = getPreferences(0).getInt("pin", 1000 + new java.security.SecureRandom().nextInt(9000));
         getPreferences(0).edit().putInt("pin", pin).apply();
+
+        TextView title = new TextView(this);
+        title.setText("FoldGlue");
+        title.setTextSize(32);
         TextView info = new TextView(this);
         info.setText("Код этого телефона (для B): " + pin);
         EditText ip = new EditText(this);
+        ip.setId(1);
         ip.setHint("Для B: IP телефона A");
         EditText code = new EditText(this);
+        code.setId(2);
         code.setHint("Для B: код с телефона A");
         code.setInputType(2);
         Button a = new Button(this);
@@ -45,8 +56,36 @@ public class Main extends Activity {
             catch (NumberFormatException e) { toast("Введи код"); return; }
             view(ip.getText().toString().trim(), true);
         });
-        for (View v : new View[]{info, a, ip, code, bb}) box.addView(v);
-        setContentView(box);
+        Switch dark = new Switch(this);
+        dark.setText("Тёмная тема");
+        dark.setChecked(st.dark);
+        dark.setOnCheckedChangeListener((v, on) -> { Style.prefs(this).edit().putBoolean("dark", on).apply(); menu(); });
+        TextView label = new TextView(this);
+        label.setText("Дизайн");
+        for (View v : new View[]{title, info, a, ip, code, bb, dark, label}) add(box, v, st);
+        for (int i = 0; i < Style.NAMES.length; i++) {
+            final int n = i;
+            RadioButton r = new RadioButton(this);
+            r.setText(Style.NAMES[i]);
+            r.setChecked(st.kind == i);
+            r.setOnClickListener(v -> { Style.prefs(this).edit().putInt("kind", n).apply(); menu(); });
+            add(box, r, st);
+        }
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(st.bg);
+        scroll.addView(box);
+        setContentView(scroll);
+        getWindow().setStatusBarColor(st.bg);
+        getWindow().setNavigationBarColor(st.bg);
+        int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        getWindow().getInsetsController().setSystemBarsAppearance(st.dark ? 0 : light, light);
+    }
+
+    private void add(LinearLayout box, View v, Style st) {
+        st.apply(v);
+        var lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, 12, 0, 12);
+        box.addView(v, lp);
     }
 
     private void startServer() {
@@ -91,6 +130,7 @@ public class Main extends Activity {
             final int cmd = i;
             Button btn = new Button(this);
             btn.setText(names[i]);
+            new Style(this).apply(btn);
             btn.setAlpha(0.5f);
             btn.setOnClickListener(v -> write(new byte[]{1, (byte) cmd}));
             buttons.addView(btn, new LinearLayout.LayoutParams(130, 110));

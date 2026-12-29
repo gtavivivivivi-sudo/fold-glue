@@ -1,8 +1,8 @@
 plugins { id 'com.android.application' version '8.7.3' }
 android {
-    namespace 'fold.glue'
+    namespace 'com.darker.foldglue'
     compileSdk 35
-    defaultConfig { applicationId 'fold.glue'; minSdk 31; targetSdk 35; versionCode 1; versionName '0.1' }
+    defaultConfig { applicationId 'com.darker.foldglue'; minSdk 31; targetSdk 35; versionCode 1; versionName '0.1' }
     buildFeatures { aidl true }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
