@@ -25,6 +25,8 @@ public class Main extends Activity {
 
     private FrameLayout host_;
     private boolean onStart = true;
+    private boolean test, testUnlocked;
+    private int taps;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -96,12 +98,42 @@ public class Main extends Activity {
 
     private void startPage(int dir) {
         onStart = true;
+        test = false;
+        taps = 0;
         Style st = new Style(this);
         LinearLayout box = page(st, "FoldGlue");
         add(box, big(st, "Телефон A (левый)", R.drawable.ic_left, () -> pageA()));
         add(box, big(st, "Телефон B (правый)", R.drawable.ic_right, () -> pageB()));
-        add(box, big(st, "Дизайн", R.drawable.ic_settings, () -> settings(1)));
+        // один тап открывает дизайн, три быстрых открывают тест-режим
+        Runnable open = () -> { taps = 0; if (onStart) settings(1); };
+        add(box, big(st, "Дизайн", R.drawable.ic_settings, () -> {
+            box.removeCallbacks(open);
+            if (++taps >= 3 && !testUnlocked) {
+                taps = 0;
+                testUnlocked = true;
+                add(box, testButton(st));
+            } else box.postDelayed(open, 400);
+        }));
+        if (testUnlocked) add(box, testButton(st));
         show(box, st, dir);
+    }
+
+    private Button testButton(Style st) {
+        return big(st, "Тест (один телефон)", R.drawable.ic_swap, () -> { test = true; startServer(); });
+    }
+
+    private void ask(String question, Intent target) {
+        Style st = new Style(this);
+        var dialog = st.kind < 3 ? new com.google.android.material.dialog.MaterialAlertDialogBuilder(st.c).setMessage(question)
+                .setPositiveButton("Открыть", (d, w) -> open(target)).setNegativeButton("Отмена", null).create()
+                : new AlertDialog.Builder(st.c).setMessage(question)
+                .setPositiveButton("Открыть", (d, w) -> open(target)).setNegativeButton("Отмена", null).create();
+        dialog.show();
+    }
+
+    private void open(Intent target) {
+        try { startActivity(target); }
+        catch (ActivityNotFoundException e) { toast("Нечем открыть"); }
     }
 
     private void pageA() {
@@ -172,7 +204,13 @@ public class Main extends Activity {
     }
 
     private void startServer() {
-        if (!Shizuku.pingBinder()) { toast("Запусти Shizuku"); return; }
+        if (!Shizuku.pingBinder()) {
+            Intent app = getPackageManager().getLaunchIntentForPackage("moe.shizuku.privileged.api");
+            if (app != null) ask("Shizuku не запущен. Открыть его?", app);
+            else ask("Shizuku не скачан. Открыть страницу загрузки?",
+                    new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://shizuku.rikka.app/download/")));
+            return;
+        }
         if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
             Shizuku.requestPermission(1);
             toast("Разреши доступ и нажми ещё раз");
@@ -185,7 +223,8 @@ public class Main extends Activity {
                 try {
                     IFold fold = IFold.Stub.asInterface(binder);
                     fold.start(pin);
-                    waitForB(fold);
+                    if (test) join("127.0.0.1");
+                    else waitForB(fold);
                 } catch (Exception e) { toast(e.toString()); }
             }
             @Override public void onServiceDisconnected(ComponentName n) { toast("Сервис отвалился"); }
@@ -365,7 +404,7 @@ public class Main extends Activity {
         LinearLayout buttons = new LinearLayout(st.c);
         int[] icons = {R.drawable.ic_hide, R.drawable.ic_back, R.drawable.ic_home, R.drawable.ic_recent,
                 R.drawable.ic_close, R.drawable.ic_vol_down, R.drawable.ic_vol_up, R.drawable.ic_exit};
-        int side = Math.min((int) (48 * getResources().getDisplayMetrics().density), size.width() / icons.length);
+        int side = Math.min((int) (48 * getResources().getDisplayMetrics().density), size.width() / (icons.length + 1));
         for (int i = 0; i < icons.length; i++) {
             final int n = i;
             ImageButton btn = new ImageButton(st.c);
@@ -384,6 +423,20 @@ public class Main extends Activity {
                 else write(new byte[]{1, (byte) (n - 1)});
             });
             buttons.addView(btn, new LinearLayout.LayoutParams(side, side));
+        }
+        if (test) {
+            ImageButton swap = new ImageButton(st.c);
+            swap.setImageResource(R.drawable.ic_swap);
+            var color = st.c.obtainStyledAttributes(new int[]{android.R.attr.textColorPrimary});
+            swap.setImageTintList(color.getColorStateList(0));
+            color.recycle();
+            swap.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            swap.setPadding(side / 5, side / 5, side / 5, side / 5);
+            swap.setOnClickListener(v -> {
+                right = !right;
+                screen.animate().translationX(right ? -size.width() : 0).setDuration(300);
+            });
+            buttons.addView(swap, new LinearLayout.LayoutParams(side, side));
         }
         root.addView(buttons, new FrameLayout.LayoutParams(-2, -2,
                 Gravity.BOTTOM | (right ? Gravity.RIGHT : Gravity.LEFT)));
