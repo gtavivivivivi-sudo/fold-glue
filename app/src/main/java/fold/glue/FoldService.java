@@ -1,0 +1,167 @@
+package fold.glue;
+
+import android.content.*;
+import android.hardware.display.*;
+import android.media.*;
+import android.os.*;
+import android.view.*;
+import java.io.*;
+import java.net.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+/** Работает в процессе Shizuku (uid shell): виртуальный экран, кодер, сервер, ввод. */
+public class FoldService extends IFold.Stub {
+    static final int W = 1440, H = 1600, PORT = 7345;
+    private final Context context;
+    private final List<BlockingQueue<byte[]>> clients = new CopyOnWriteArrayList<>();
+    private volatile byte[] config;
+    private MediaCodec encoder;
+    private VirtualDisplay display;
+    private long downTime;
+    private boolean started;
+
+    public FoldService(Context base) {
+        context = new ContextWrapper(base) {
+            @Override public String getPackageName() { return "com.android.shell"; }
+            @Override public String getOpPackageName() { return "com.android.shell"; }
+            @Override public Context getApplicationContext() { return this; }
+            @Override public AttributionSource getAttributionSource() {
+                return new AttributionSource.Builder(2000).setPackageName("com.android.shell").build();
+            }
+        };
+    }
+
+    @Override public void destroy() { System.exit(0); }
+
+    @Override public synchronized void start(int pin) {
+        if (started) return;
+        try {
+            MediaFormat f = MediaFormat.createVideoFormat("video/avc", W, H);
+            f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+            f.setInteger(MediaFormat.KEY_BIT_RATE, 10_000_000);
+            f.setInteger(MediaFormat.KEY_FRAME_RATE, 60);
+            f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
+            f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000);
+            encoder = MediaCodec.createEncoderByType("video/avc");
+            encoder.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            Surface surface = encoder.createInputSurface();
+
+            var ctor = DisplayManager.class.getDeclaredConstructor(Context.class);
+            ctor.setAccessible(true);
+            // public, own content, touch, decorations (там и стартует лаунчер), trusted,
+            // своя группа, всегда разблокирован, свой фокус
+            int flags = 1 | 8 | 64 | 256 | 512 | 1024 | 2048 | 4096 | 1 << 14;
+            display = ctor.newInstance(context).createVirtualDisplay("fold", W, H, 280, surface, flags);
+            ServerSocket server = new ServerSocket(PORT);
+            encoder.start();
+            new Thread(this::pump).start();
+            new Thread(() -> {
+                while (true) {
+                    try { Socket s = server.accept(); new Thread(() -> serve(s, pin)).start(); }
+                    catch (IOException e) { return; }
+                }
+            }).start();
+            started = true;
+        } catch (Exception e) {
+            throw new IllegalStateException(e.toString());
+        }
+    }
+
+    private void pump() {
+        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        while (true) {
+            int i = encoder.dequeueOutputBuffer(info, -1);
+            if (i < 0) continue;
+            byte[] data = new byte[info.size];
+            var buf = encoder.getOutputBuffer(i);
+            buf.position(info.offset);
+            buf.get(data);
+            encoder.releaseOutputBuffer(i, false);
+            if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) config = data;
+            else for (var q : clients) if (!q.offer(data)) { q.clear(); q.offer(new byte[0]); }
+        }
+    }
+
+    private void serve(Socket s, int pin) {
+        BlockingQueue<byte[]> q = new LinkedBlockingQueue<>(60);
+        Thread writer = null;
+        try (s) {
+            s.setTcpNoDelay(true);
+            DataInputStream in = new DataInputStream(s.getInputStream());
+            DataOutputStream out = new DataOutputStream(s.getOutputStream());
+            if (in.readInt() != pin || config == null) return;
+            out.writeInt(config.length);
+            out.write(config);
+            clients.add(q);
+            writer = new Thread(() -> {
+                try {
+                    while (true) {
+                        byte[] d = q.take();
+                        if (d.length == 0) break; // клиент не успевает: переподключится
+                        out.writeInt(d.length);
+                        out.write(d);
+                    }
+                    s.close();
+                } catch (Exception ignored) { }
+            });
+            writer.start();
+            Bundle sync = new Bundle();
+            sync.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
+            encoder.setParameters(sync);
+            while (true) {
+                if (in.readByte() == 0) touch(in); else command(in.readByte());
+            }
+        } catch (Exception ignored) {
+        } finally {
+            clients.remove(q);
+            if (writer != null) writer.interrupt();
+        }
+    }
+
+    private void touch(DataInputStream in) throws Exception {
+        int action = in.readByte(), index = in.readByte(), n = in.readByte();
+        var props = new MotionEvent.PointerProperties[n];
+        var coords = new MotionEvent.PointerCoords[n];
+        for (int i = 0; i < n; i++) {
+            props[i] = new MotionEvent.PointerProperties();
+            props[i].id = in.readInt();
+            props[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+            coords[i] = new MotionEvent.PointerCoords();
+            coords[i].x = in.readFloat();
+            coords[i].y = in.readFloat();
+            coords[i].pressure = 1;
+            coords[i].size = 1;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (action == MotionEvent.ACTION_DOWN) downTime = now;
+        MotionEvent e = MotionEvent.obtain(downTime, now, action | index << 8, n, props, coords,
+                0, 0, 1, 1, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+        MotionEvent.class.getMethod("setDisplayId", int.class).invoke(e, display.getDisplay().getDisplayId());
+        Class<?> c = Class.forName("android.hardware.input.InputManagerGlobal");
+        c.getMethod("injectInputEvent", InputEvent.class, int.class)
+                .invoke(c.getMethod("getInstance").invoke(null), e, 0);
+    }
+
+    /** 0 = назад, 1 = домой, 2 = закрыть верхнее приложение. */
+    private void command(int cmd) throws Exception {
+        String id = String.valueOf(display.getDisplay().getDisplayId());
+        if (cmd < 2) {
+            run("input", "-d", id, "keyevent", cmd == 0 ? "4" : "3");
+            return;
+        }
+        for (String task : run("am", "stack", "list").split("RootTask id=")) {
+            if (task.matches("(?s)\\d+ [^\\n]*displayId=" + id + "\\b.*") && !task.contains("mActivityType=home")) {
+                run("am", "stack", "remove", task.substring(0, task.indexOf(' ')));
+                return;
+            }
+        }
+    }
+
+    private static String run(String... cmd) throws Exception {
+        Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+        String out = new String(p.getInputStream().readAllBytes());
+        p.waitFor();
+        return out;
+    }
+}
