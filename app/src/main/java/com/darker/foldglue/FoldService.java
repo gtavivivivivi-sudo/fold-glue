@@ -158,11 +158,12 @@ public class FoldService extends IFold.Stub {
                 .invoke(c.getMethod("getInstance").invoke(null), e, 0);
     }
 
-    /** 0 = назад, 1 = домой, 2 = закрыть верхнее приложение. */
+    /** 3 = закрыть верхнее приложение, остальное клавиши. */
     private void command(int cmd) throws Exception {
         String id = String.valueOf(display.getDisplay().getDisplayId());
-        if (cmd < 2) {
-            run("input", "-d", id, "keyevent", cmd == 0 ? "4" : "3");
+        if (cmd != 3) { // 0 назад, 1 домой, 2 недавние, 4 тише, 5 громче
+            String[] keys = {"4", "3", "187", "", "25", "24"};
+            run("input", "-d", id, "keyevent", keys[cmd]);
             return;
         }
         for (String task : run("am", "stack", "list").split("RootTask id=")) {

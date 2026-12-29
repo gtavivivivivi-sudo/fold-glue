@@ -21,7 +21,7 @@ class Style {
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences("style", 0); }
 
     Style(Context base) {
-        kind = Math.min(prefs(base).getInt("kind", 0), NAMES.length - 1);
+        kind = Math.min(prefs(base).getInt("kind", 4), NAMES.length - 1);
         dark = prefs(base).getBoolean("dark", true);
         int theme = switch (kind) {
             case 0, 1 -> dark ? com.google.android.material.R.style.Theme_Material3_Dark_NoActionBar

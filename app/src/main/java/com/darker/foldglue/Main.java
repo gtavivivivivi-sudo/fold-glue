@@ -3,6 +3,7 @@ package com.darker.foldglue;
 import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
+import android.graphics.drawable.Drawable;
 import android.media.*;
 import android.os.*;
 import android.view.*;
@@ -21,64 +22,141 @@ public class Main extends Activity {
     private String host;
     private int pin;
 
+    private FrameLayout host_;
+    private boolean onStart = true;
+
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        menu();
+        pin = getPreferences(0).getInt("code", 10_000_000 + new java.security.SecureRandom().nextInt(90_000_000));
+        getPreferences(0).edit().putInt("code", pin).apply();
+        host_ = new FrameLayout(this);
+        setContentView(host_);
+        startPage(0);
     }
 
-    private void menu() {
-        Style st = new Style(this);
+    @Override public void onBackPressed() {
+        if (alive) recreate();
+        else if (!onStart) startPage(-1);
+        else super.onBackPressed();
+    }
+
+    /** dir: 1 вперёд, -1 назад, 0 появление. */
+    private void show(LinearLayout page, Style st, int dir) {
+        ScrollView scroll = new ScrollView(st.c);
+        scroll.setBackgroundColor(st.background());
+        scroll.addView(page);
+        View old = host_.getChildAt(host_.getChildCount() - 1);
+        host_.addView(scroll);
+        float w = getResources().getDisplayMetrics().widthPixels;
+        scroll.setAlpha(0);
+        scroll.setTranslationX(dir * w);
+        scroll.animate().alpha(1).translationX(0).setDuration(350)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(2));
+        if (old != null) old.animate().alpha(0).translationX(-dir * w / 3).setDuration(300)
+                .withEndAction(() -> host_.removeView(old));
+        for (int i = 0; i < page.getChildCount(); i++) {
+            View v = page.getChildAt(i);
+            v.setAlpha(0);
+            v.setTranslationY(60);
+            v.animate().alpha(1).translationY(0).setStartDelay(80 + i * 45L).setDuration(300);
+        }
+        getWindow().setStatusBarColor(st.background());
+        getWindow().setNavigationBarColor(st.background());
+        int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        getWindow().getDecorView().getWindowInsetsController().setSystemBarsAppearance(st.dark ? 0 : light, light);
+    }
+
+    private LinearLayout page(Style st, String title) {
         LinearLayout box = new LinearLayout(st.c);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(48, 120, 48, 48);
-        pin = getPreferences(0).getInt("code", 10_000_000 + new java.security.SecureRandom().nextInt(90_000_000));
-        getPreferences(0).edit().putInt("code", pin).apply();
+        TextView t = new TextView(st.c);
+        t.setText(title);
+        t.setTextSize(32);
+        add(box, t);
+        return box;
+    }
 
-        TextView title = new TextView(st.c);
-        title.setText("FoldGlue");
-        title.setTextSize(32);
+    private Button big(Style st, String text, int icon, Runnable action) {
+        Button btn = st.button();
+        btn.setText(text);
+        Drawable d = getDrawable(icon).mutate();
+        d.setTint(btn.getCurrentTextColor());
+        d.setBounds(0, 0, 72, 72);
+        btn.setCompoundDrawables(d, null, null, null);
+        btn.setCompoundDrawablePadding(24);
+        btn.setMinHeight(160);
+        btn.setOnClickListener(v -> v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(80).withEndAction(() -> {
+            v.animate().scaleX(1).scaleY(1).setDuration(120);
+            action.run();
+        }));
+        return btn;
+    }
+
+    private void startPage(int dir) {
+        onStart = true;
+        Style st = new Style(this);
+        LinearLayout box = page(st, "FoldGlue");
+        add(box, big(st, "Телефон A (левый)", R.drawable.ic_left, () -> pageA()));
+        add(box, big(st, "Телефон B (правый)", R.drawable.ic_right, () -> pageB()));
+        add(box, big(st, "Дизайн", R.drawable.ic_settings, () -> settings(1)));
+        show(box, st, dir);
+    }
+
+    private void pageA() {
+        if (!onStart) return;
+        onStart = false;
+        Style st = new Style(this);
+        LinearLayout box = page(st, "Телефон A");
         TextView info = new TextView(st.c);
-        info.setText("Код этого телефона (для B): " + pin);
+        info.setText("Код для B: " + pin);
+        info.setTextSize(20);
+        add(box, info);
+        add(box, big(st, "Запустить", R.drawable.ic_left, this::startServer));
+        show(box, st, 1);
+    }
+
+    private void pageB() {
+        if (!onStart) return;
+        onStart = false;
+        Style st = new Style(this);
+        LinearLayout box = page(st, "Телефон B");
         EditText ip = new EditText(st.c);
-        ip.setId(1);
-        ip.setHint("Для B: IP телефона A");
+        ip.setHint("IP телефона A");
+        ip.setText(getPreferences(0).getString("ip", ""));
         EditText code = new EditText(st.c);
-        code.setId(2);
-        code.setHint("Для B: код с телефона A");
+        code.setHint("Код с телефона A");
         code.setInputType(2);
-        Button a = st.button();
-        a.setText("Я телефон A (левый)");
-        a.setOnClickListener(v -> startServer());
-        Button bb = st.button();
-        bb.setText("Я телефон B (правый)");
-        bb.setOnClickListener(v -> {
+        add(box, ip);
+        add(box, code);
+        add(box, big(st, "Подключиться", R.drawable.ic_right, () -> {
             try { pin = Integer.parseInt(code.getText().toString()); }
             catch (NumberFormatException e) { toast("Введи код"); return; }
-            view(ip.getText().toString().trim(), true);
-        });
+            String address = ip.getText().toString().trim();
+            getPreferences(0).edit().putString("ip", address).apply();
+            view(address, true);
+        }));
+        show(box, st, 1);
+    }
+
+    private void settings(int dir) {
+        onStart = false;
+        Style st = new Style(this);
+        LinearLayout box = page(st, "Дизайн");
         CompoundButton dark = st.toggle();
         dark.setText("Тёмная тема");
         dark.setChecked(st.dark);
-        dark.setOnCheckedChangeListener((v, on) -> { Style.prefs(this).edit().putBoolean("dark", on).apply(); menu(); });
-        TextView label = new TextView(st.c);
-        label.setText("Дизайн");
-        for (View v : new View[]{title, info, a, ip, code, bb, dark, label}) add(box, v);
+        dark.setOnCheckedChangeListener((v, on) -> { Style.prefs(this).edit().putBoolean("dark", on).apply(); settings(0); });
+        add(box, dark);
         for (int i = 0; i < Style.NAMES.length; i++) {
             final int n = i;
             RadioButton r = st.radio();
             r.setText(Style.NAMES[i]);
             r.setChecked(st.kind == i);
-            r.setOnClickListener(v -> { Style.prefs(this).edit().putInt("kind", n).apply(); menu(); });
+            r.setOnClickListener(v -> { Style.prefs(this).edit().putInt("kind", n).apply(); settings(0); });
             add(box, r);
         }
-        ScrollView scroll = new ScrollView(st.c);
-        scroll.setBackgroundColor(st.background());
-        scroll.addView(box);
-        setContentView(scroll);
-        getWindow().setStatusBarColor(st.background());
-        getWindow().setNavigationBarColor(st.background());
-        int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-        getWindow().getInsetsController().setSystemBarsAppearance(st.dark ? 0 : light, light);
+        show(box, st, dir);
     }
 
     private void add(LinearLayout box, View v) {
@@ -95,7 +173,7 @@ public class Main extends Activity {
             return;
         }
         var args = new Shizuku.UserServiceArgs(new ComponentName(this, FoldService.class))
-                .daemon(false).processNameSuffix("fold").version(2);
+                .daemon(false).processNameSuffix("fold").version(3);
         Shizuku.bindUserService(args, new ServiceConnection() {
             @Override public void onServiceConnected(ComponentName n, IBinder binder) {
                 try {
@@ -123,18 +201,34 @@ public class Main extends Activity {
         if (right) screen.setTranslationX(-size.width());
         screen.setOnTouchListener((v, e) -> { send(e, v.getWidth(), v.getHeight()); return true; });
 
-        LinearLayout buttons = new LinearLayout(this);
-        String[] names = {"◀", "●", "✕"};
-        for (int i = 0; i < 3; i++) {
-            final int cmd = i;
-            Button btn = new Style(this).button();
-            btn.setText(names[i]);
-            btn.setAlpha(0.5f);
-            btn.setOnClickListener(v -> write(new byte[]{1, (byte) cmd}));
-            buttons.addView(btn, new LinearLayout.LayoutParams(130, 110));
+        Style st = new Style(this);
+        LinearLayout buttons = new LinearLayout(st.c);
+        int[] icons = {R.drawable.ic_hide, R.drawable.ic_back, R.drawable.ic_home, R.drawable.ic_recent,
+                R.drawable.ic_close, R.drawable.ic_vol_down, R.drawable.ic_vol_up, R.drawable.ic_exit};
+        int side = Math.min((int) (48 * getResources().getDisplayMetrics().density), size.width() / icons.length);
+        for (int i = 0; i < icons.length; i++) {
+            final int n = i;
+            ImageButton btn = new ImageButton(st.c);
+            btn.setImageResource(icons[i]);
+            var color = st.c.obtainStyledAttributes(new int[]{android.R.attr.textColorPrimary});
+            btn.setImageTintList(color.getColorStateList(0));
+            color.recycle();
+            btn.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            btn.setPadding(side / 5, side / 5, side / 5, side / 5);
+            btn.setAlpha(0.7f);
+            btn.setOnClickListener(v -> {
+                v.animate().scaleX(0.8f).scaleY(0.8f).setDuration(70)
+                        .withEndAction(() -> v.animate().scaleX(1).scaleY(1).setDuration(110));
+                if (n == 0) fold(buttons);
+                else if (n == 7) recreate();
+                else write(new byte[]{1, (byte) (n - 1)});
+            });
+            buttons.addView(btn, new LinearLayout.LayoutParams(side, side));
         }
         root.addView(buttons, new FrameLayout.LayoutParams(-2, -2,
                 Gravity.BOTTOM | (right ? Gravity.RIGHT : Gravity.LEFT)));
+        buttons.setTranslationY(side);
+        buttons.animate().translationY(0).setStartDelay(300).setDuration(350);
         setContentView(root);
 
         screen.getHolder().addCallback(new SurfaceHolder.Callback() {
@@ -148,6 +242,14 @@ public class Main extends Activity {
                 try { if (socket != null) socket.close(); } catch (IOException ignored) { }
             }
         });
+    }
+
+    /** Свернуть панель до одной кнопки и развернуть обратно. */
+    private void fold(LinearLayout panel) {
+        boolean hide = panel.getChildAt(1).getVisibility() == View.VISIBLE;
+        android.transition.TransitionManager.beginDelayedTransition((ViewGroup) panel.getParent());
+        for (int i = 1; i < panel.getChildCount(); i++) panel.getChildAt(i).setVisibility(hide ? View.GONE : View.VISIBLE);
+        panel.getChildAt(0).animate().rotation(hide ? 180 : 0);
     }
 
     private void receive(Surface surface) {
