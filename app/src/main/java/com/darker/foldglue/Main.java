@@ -136,9 +136,25 @@ public class Main extends Activity {
         catch (ActivityNotFoundException e) { toast("Нечем открыть"); }
     }
 
+    /** Достаёт из системного лога строки о сервисе (logcat от имени shell). */
+    private void withLog(String error) {
+        new Thread(() -> {
+            String log;
+            try {
+                var m = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
+                m.setAccessible(true);
+                var p = (java.lang.Process) m.invoke(null, new String[]{"sh", "-c",
+                        "logcat -d -t 3000 | grep -iE 'foldglue|FoldService|AndroidRuntime|UserService|ShizukuServiceStarter' | tail -n 60"}, null, null);
+                log = new String(p.getInputStream().readAllBytes());
+            } catch (Exception e) { log = "лог не прочитался: " + e; }
+            String all = error + "\n\n" + log;
+            runOnUiThread(() -> { if (!isFinishing()) report(all); });
+        }).start();
+    }
+
     /** Окно с ошибкой, текст можно скопировать. */
     private void report(String error) {
-        String text = error + "\n\nAndroid " + Build.VERSION.RELEASE + ", " + Build.MANUFACTURER + " " + Build.MODEL
+        String text = error + "\n\nAndroid " + Build.VERSION.RELEASE
                 + (Shizuku.pingBinder() ? "\nShizuku API " + Shizuku.getVersion() + ", uid " + Shizuku.getUid() : "\nShizuku не запущен");
         new AlertDialog.Builder(this).setTitle("Не запустилось").setMessage(text)
                 .setPositiveButton("Копировать", (d, w) -> getSystemService(ClipboardManager.class)
@@ -231,7 +247,7 @@ public class Main extends Activity {
         toast("Запускаю сервис…");
         final boolean[] answered = {false};
         host_.postDelayed(() -> {
-            if (!answered[0] && !isFinishing()) report("Сервис Shizuku не ответил за 10 секунд.");
+            if (!answered[0] && !isFinishing()) withLog("Сервис Shizuku не ответил за 10 секунд.");
         }, 10_000);
         Shizuku.bindUserService(args, new ServiceConnection() {
             @Override public void onServiceConnected(ComponentName n, IBinder binder) {
