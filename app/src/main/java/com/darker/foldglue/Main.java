@@ -137,6 +137,8 @@ public class Main extends Activity {
     }
 
     /** Достаёт из системного лога строки о сервисе (logcat от имени shell). */
+    private String startedAt = "";
+
     private void withLog(String error) {
         new Thread(() -> {
             String log;
@@ -144,7 +146,8 @@ public class Main extends Activity {
                 var m = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
                 m.setAccessible(true);
                 var p = (java.lang.Process) m.invoke(null, new String[]{"sh", "-c",
-                        "logcat -d -t 3000 | grep -iE 'foldglue|FoldService|AndroidRuntime|UserService|ShizukuServiceStarter' | tail -n 60"}, null, null);
+                        "echo '--- процессы'; ps -A -o USER,PID,NAME | grep -E 'foldglue|shizuku'; echo '--- лог с момента запуска'; "
+                        + "logcat -d -T '" + startedAt + "' | grep -iE 'shizuku|rikka|UserService|FoldService|foldglue:fold|AndroidRuntime|avc: denied.*foldglue' | tail -n 80"}, null, null);
                 log = new String(p.getInputStream().readAllBytes());
             } catch (Exception e) { log = "лог не прочитался: " + e; }
             String all = error + "\n\n" + log;
@@ -245,6 +248,7 @@ public class Main extends Activity {
         var args = new Shizuku.UserServiceArgs(new ComponentName(this, FoldService.class))
                 .daemon(false).processNameSuffix("fold").version(5);
         toast("Запускаю сервис…");
+        startedAt = new java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(new java.util.Date());
         final boolean[] answered = {false};
         host_.postDelayed(() -> {
             if (!answered[0] && !isFinishing()) withLog("Сервис Shizuku не ответил за 10 секунд.");
