@@ -1,0 +1,45 @@
+name: Hourly probe
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: probe
+  cancel-in-progress: true   # зависший в очереди запуск заменяется новым
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    outputs:
+      build: ${{ steps.need.outputs.build }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Удалить прошлые неудачные проверки
+        continue-on-error: true
+        run: |
+          for s in failure cancelled timed_out; do
+            gh run list --workflow watch.yml --status $s --limit 30 --json databaseId -q '.[].databaseId' |
+              xargs -r -n1 gh run delete
+          done
+      - name: Связь с GitHub
+        run: curl -fsS --max-time 30 -o /dev/null https://github.com
+      - name: Нужна ли сборка
+        id: need
+        run: |
+          if gh api "repos/$GH_REPO/actions/artifacts?name=fold-glue&per_page=50" \
+               -q '.artifacts[] | select(.expired|not) | .workflow_run.head_sha' | grep -q "$GITHUB_SHA"
+          then echo "build=no" >> "$GITHUB_OUTPUT"
+          else echo "build=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: probe
+    if: needs.probe.outputs.build == 'yes'
+    uses: ./.github/workflows/build.yml
+    secrets: inherit
