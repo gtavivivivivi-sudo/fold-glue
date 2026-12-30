@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 640" width="520" role="img" aria-label="Two phones side by side forming one foldable">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#dfe6ff"/><stop offset=".55" stop-color="#eadcf5"/><stop offset="1" stop-color="#ffe0d2"/>
+    </linearGradient>
+    <clipPath id="screens"><rect x="38" y="38" width="286" height="564" rx="26"/><rect x="356" y="38" width="286" height="564" rx="26"/></clipPath>
+  </defs>
+  <g fill="#15151a" stroke="#c9ccd4" stroke-width="6">
+    <rect x="23" y="23" width="316" height="594" rx="42"/>
+    <rect x="341" y="23" width="316" height="594" rx="42"/>
+  </g>
+  <g clip-path="url(#screens)">
+    <rect width="680" height="640" fill="url(#bg)"/>
+    <path d="M0 190C150 60 250 330 390 250S560 90 680 150V300C540 250 470 420 330 420S130 250 0 330Z" fill="#8e9be0" opacity=".35"/>
+    <path d="M0 450C170 330 250 520 400 440S590 300 680 370V640H0Z" fill="#f2a7b8" opacity=".4"/>
+  </g>
+  <circle cx="499" cy="62" r="9" fill="#15151a"/>
+  <circle cx="181" cy="62" r="9" fill="#15151a"/>
+  <g font-family="sans-serif" font-size="34" font-weight="700" fill="#4b4f72" text-anchor="middle">
+    <text x="181" y="575">A</text><text x="499" y="575">B</text>
+  </g>
+</svg>
