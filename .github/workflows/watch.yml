@@ -1,7 +1,8 @@
-name: Hourly probe
+name: Probe
 on:
   schedule:
-    - cron: '17 * * * *'
+    # по Москве 03:00, 05:00, 07:00 и 10:00 (cron в UTC)
+    - cron: '0 0,2,4,7 * * *'
   workflow_dispatch:
 permissions:
   actions: write
@@ -43,3 +44,15 @@ jobs:
     if: needs.probe.outputs.build == 'yes'
     uses: ./.github/workflows/build.yml
     secrets: inherit
+
+  stop:
+    # всё получилось: выключаем расписание, следующие запуски не стартуют
+    needs: [probe, build]
+    if: ${{ always() && needs.probe.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: gh workflow disable watch.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
