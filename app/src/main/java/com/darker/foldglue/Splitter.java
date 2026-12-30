@@ -18,8 +18,12 @@ class Splitter {
     private long drawn;
     private SurfaceTexture texture;
     Surface input;
+    private final int width, height, interval;
 
-    Splitter(Surface left, Surface right) throws Exception {
+    Splitter(Surface left, Surface right, int width, int height, int fps) throws Exception {
+        this.width = width;
+        this.height = height;
+        interval = 1000 / fps;
         HandlerThread thread = new HandlerThread("gl");
         thread.start();
         Handler handler = new Handler(thread.getLooper());
@@ -65,18 +69,22 @@ class Splitter {
         GLES20.glTexParameteri(external, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
         texture = new SurfaceTexture(id[0]);
         texture.setDefaultBufferSize(FoldService.W, FoldService.H);
+        Runnable later = this::draw;
         texture.setOnFrameAvailableListener(t -> {
             t.updateTexImage();
             t.getTransformMatrix(matrix);
             hasFrame = true;
-            draw();
+            // ограничение FPS: лишний кадр не теряем, а рисуем чуть позже
+            handler.removeCallbacks(later);
+            long wait = interval - 2 - (SystemClock.uptimeMillis() - drawn);
+            if (wait <= 0) draw(); else handler.postDelayed(later, wait);
         }, handler);
         input = new Surface(texture);
         // неподвижный экран: повторяем кадр, чтобы новый клиент не видел пустоту
         handler.post(new Runnable() {
             @Override public void run() {
-                if (hasFrame && SystemClock.uptimeMillis() - drawn > 150) draw();
-                handler.postDelayed(this, 200);
+                if (hasFrame && SystemClock.uptimeMillis() - drawn > 400) draw();
+                handler.postDelayed(this, 500);
             }
         });
     }
@@ -93,7 +101,7 @@ class Splitter {
         for (int i = 0; i < 2; i++) {
             EGL14.eglMakeCurrent(egl, targets[i], targets[i], context);
             // полный кадр, сдвинутый так, что в окно попадает только своя половина
-            GLES20.glViewport(-i * FoldService.W / 2, 0, FoldService.W, FoldService.H);
+            GLES20.glViewport(-i * width, 0, 2 * width, height);
             GLES20.glUniformMatrix4fv(matrixHandle, 1, false, matrix, 0);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
             EGLExt.eglPresentationTimeANDROID(egl, targets[i], System.nanoTime());

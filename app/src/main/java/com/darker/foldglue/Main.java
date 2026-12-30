@@ -156,8 +156,22 @@ public class Main extends Activity {
         info.setText("Код для B: " + pin);
         info.setTextSize(20);
         add(box, info);
+        add(box, choice(st, "FPS", "fps", 60, 45, 30));
+        add(box, choice(st, "Качество, %", "scale", 100, 75, 50));
         add(box, big(st, "Запустить", R.drawable.ic_left, this::startServer));
         show(box, st, 1);
+    }
+
+    /** Кнопка, по нажатию перебирающая значения по кругу. */
+    private Button choice(Style st, String name, String key, int... values) {
+        Button[] b = new Button[1];
+        b[0] = big(st, name + ": " + getPreferences(0).getInt(key, values[0]), R.drawable.ic_settings, () -> {
+            int now = getPreferences(0).getInt(key, values[0]), next = values[0];
+            for (int i = 0; i < values.length - 1; i++) if (values[i] == now) next = values[i + 1];
+            getPreferences(0).edit().putInt(key, next).apply();
+            b[0].setText(name + ": " + next);
+        });
+        return b[0];
     }
 
     private void pageB() {
@@ -246,7 +260,7 @@ public class Main extends Activity {
             var m = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
             m.setAccessible(true);
             String script = "pkill -x foldglue_srv; sleep 0.3; CLASSPATH='" + getPackageCodePath()
-                    + "' exec app_process /system/bin --nice-name=foldglue_srv com.darker.foldglue.FoldService " + pin + " 2>&1";
+                    + "' exec app_process /system/bin --nice-name=foldglue_srv com.darker.foldglue.FoldService " + pin + " " + getPreferences(0).getInt("fps", 60) + " " + getPreferences(0).getInt("scale", 100) + " 2>&1";
             p = (java.lang.Process) m.invoke(null, new String[]{"sh", "-c", script}, null, null);
         } catch (Exception e) { report(e.toString()); return; }
         server = p;
@@ -643,15 +657,21 @@ public class Main extends Activity {
         }
     }
 
+    /** Отправляет и промежуточные точки, которые Android копит между событиями. */
     private void send(MotionEvent e, int w, int h) {
         var bytes = new ByteArrayOutputStream();
         var d = new DataOutputStream(bytes);
         try {
-            d.write(new byte[]{0, (byte) e.getActionMasked(), (byte) e.getActionIndex(), (byte) e.getPointerCount()});
-            for (int i = 0; i < e.getPointerCount(); i++) {
-                d.writeInt(e.getPointerId(i));
-                d.writeFloat(((right ? 1 : 0) + e.getX(i) / w) * FoldService.W / 2);
-                d.writeFloat(e.getY(i) * FoldService.H / h);
+            int history = e.getActionMasked() == MotionEvent.ACTION_MOVE ? e.getHistorySize() : 0;
+            for (int k = 0; k <= history; k++) {
+                d.write(new byte[]{0, (byte) e.getActionMasked(), (byte) e.getActionIndex(), (byte) e.getPointerCount()});
+                for (int i = 0; i < e.getPointerCount(); i++) {
+                    float x = k < history ? e.getHistoricalX(i, k) : e.getX(i);
+                    float y = k < history ? e.getHistoricalY(i, k) : e.getY(i);
+                    d.writeInt(e.getPointerId(i));
+                    d.writeFloat(((right ? 1 : 0) + x / w) * FoldService.W / 2);
+                    d.writeFloat(y * FoldService.H / h);
+                }
             }
         } catch (IOException impossible) { }
         write(bytes.toByteArray());

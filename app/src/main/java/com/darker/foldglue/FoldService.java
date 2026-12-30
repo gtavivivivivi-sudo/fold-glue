@@ -56,7 +56,7 @@ public class FoldService {
             current.setAccessible(true);
             current.set(null, thread);
             Context system = (Context) type.getMethod("getSystemContext").invoke(thread);
-            new FoldService(system).start(Integer.parseInt(args[0]));
+            new FoldService(system).start(Integer.parseInt(args[0]), Integer.parseInt(args[1]), Integer.parseInt(args[2]));
             System.out.println("READY");
             Looper.loop();
         } catch (Throwable e) {
@@ -65,10 +65,12 @@ public class FoldService {
         }
     }
 
-    public synchronized void start(int pin) throws Exception {
+    public synchronized void start(int pin, int fps, int percent) throws Exception {
         if (started) return;
-            for (Half h : halves) h.create();
-            Splitter splitter = new Splitter(halves[0].surface, halves[1].surface);
+            // меньше качество = меньше пикселей в потоке, размер интерфейса не меняется
+            int w = W / 2 * percent / 100 / 16 * 16, h = H * percent / 100 / 16 * 16;
+            for (Half half : halves) half.create(w, h, fps, 6_000_000 / 100 * percent / 60 * fps);
+            Splitter splitter = new Splitter(halves[0].surface, halves[1].surface, w, h, fps);
             var ctor = DisplayManager.class.getDeclaredConstructor(Context.class);
             ctor.setAccessible(true);
             // public, own content, touch, decorations (там и стартует лаунчер), trusted,
@@ -118,11 +120,11 @@ public class FoldService {
         MediaCodec encoder;
         Surface surface;
 
-        void create() throws IOException {
-            MediaFormat f = MediaFormat.createVideoFormat("video/avc", W / 2, H);
+        void create(int width, int height, int fps, int bitrate) throws IOException {
+            MediaFormat f = MediaFormat.createVideoFormat("video/avc", width, height);
             f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-            f.setInteger(MediaFormat.KEY_BIT_RATE, 6_000_000);
-            f.setInteger(MediaFormat.KEY_FRAME_RATE, 60);
+            f.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
+            f.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
             f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
             f.setInteger(MediaFormat.KEY_PRIORITY, 0);
             encoder = MediaCodec.createEncoderByType("video/avc");
@@ -228,7 +230,7 @@ public class FoldService {
                 while (!s.isClosed()) {
                     try { brightness[0] = Float.parseFloat(run("settings", "get", "system", "screen_brightness_float").trim()); }
                     catch (Exception ignored) { }
-                    SystemClock.sleep(1000);
+                    SystemClock.sleep(3000);
                 }
             }).start();
             AudioManager audio = context.getSystemService(AudioManager.class);
