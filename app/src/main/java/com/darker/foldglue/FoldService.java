@@ -12,7 +12,7 @@ import java.util.concurrent.*;
 
 /** Отдельный процесс app_process (uid shell): виртуальный экран, кодер, сервер, ввод. */
 public class FoldService {
-    static final int W = 976, H = 1088, PORT = 7345, FIND_PORT = 7346, MAGIC = 0x464F4C44;
+    static final int W = 976, H = 1088, PORT = 7345, FIND_PORT = 7346, SIDE_PORT = 7347, MAGIC = 0x464F4C44;
     private final java.util.concurrent.atomic.AtomicInteger peers = new java.util.concurrent.atomic.AtomicInteger();
     private final Context context;
     private final List<BlockingQueue<byte[]>> clients = new CopyOnWriteArrayList<>();
@@ -86,7 +86,7 @@ public class FoldService {
             // public, own content, touch, decorations (там и стартует лаунчер), trusted,
             // своя группа, всегда разблокирован, свой фокус
             int flags = 1 | 8 | 64 | 256 | 512 | 1024 | 2048 | 4096 | 1 << 14;
-            display = ctor.newInstance(context).createVirtualDisplay("fold", W, H, 190, surface, flags);
+            display = ctor.newInstance(context).createVirtualDisplay("fold", W, H, 150, surface, flags);
             ServerSocket server = new ServerSocket(PORT);
             encoder.start();
             new Thread(this::pump).start();
@@ -97,6 +97,13 @@ public class FoldService {
                 }
             }).start();
             new Thread(this::answerSearch).start();
+            ServerSocket side = new ServerSocket(SIDE_PORT);
+            new Thread(() -> {
+                while (true) {
+                    try { Socket s = side.accept(); new Thread(() -> side(s, pin)).start(); }
+                    catch (IOException e) { return; }
+                }
+            }).start();
             started = true;
 
     }
@@ -188,6 +195,49 @@ public class FoldService {
             stale.remove(q);
             if (remote) peers.decrementAndGet();
             if (writer != null) writer.interrupt();
+        }
+    }
+
+    /** Побочный канал для B: тип 0 = звук, тип 1 = яркость и громкость A. */
+    private void side(Socket s, int pin) {
+        Sound sound = null;
+        float[] brightness = {-1};
+        try (s) {
+            s.setSoTimeout(5000);
+            var in = new DataInputStream(s.getInputStream());
+            var out = new DataOutputStream(s.getOutputStream());
+            if (in.readInt() != MAGIC) return;
+            boolean ok = allowed(in.readInt(), pin, s.getInetAddress().isLoopbackAddress());
+            out.writeInt(MAGIC);
+            out.writeBoolean(ok);
+            if (!ok) return;
+            s.setSendBufferSize(32 * 1024);
+            try { sound = new Sound(context); }
+            catch (Exception e) { e.printStackTrace(System.out); }
+            new Thread(() -> {
+                while (!s.isClosed()) {
+                    try { brightness[0] = Float.parseFloat(run("settings", "get", "system", "screen_brightness_float").trim()); }
+                    catch (Exception ignored) { }
+                    SystemClock.sleep(1000);
+                }
+            }).start();
+            AudioManager audio = context.getSystemService(AudioManager.class);
+            byte[] pcm = new byte[3840]; // 20 мс
+            for (int n = 0; ; n++) {
+                if (sound != null) {
+                    int got = sound.record.read(pcm, 0, pcm.length);
+                    if (got > 0) { out.writeInt(0); out.writeInt(got); out.write(pcm, 0, got); }
+                } else SystemClock.sleep(20);
+                if (n % 25 == 0) {
+                    out.writeInt(1);
+                    out.writeFloat(brightness[0]);
+                    out.writeFloat(audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                            / (float) audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (sound != null) sound.close();
         }
     }
 

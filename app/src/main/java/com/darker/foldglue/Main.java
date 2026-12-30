@@ -315,9 +315,59 @@ public class Main extends Activity {
 
     /** Рукопожатие: обе стороны называют метку, A проверяет код. */
     private Socket handshake(String address) throws IOException {
+        return handshake(address, FoldService.PORT);
+    }
+
+    private volatile Socket side;
+
+    /** Только на B: играет звук A и повторяет его яркость и громкость. */
+    private void follow() {
+        var audio = getSystemService(AudioManager.class);
+        int min = AudioTrack.getMinBufferSize(Sound.RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
+        while (alive) {
+            AudioTrack track = null;
+            try (Socket s = handshake(host, FoldService.SIDE_PORT)) {
+                side = s;
+                track = new AudioTrack.Builder()
+                        .setAudioFormat(new AudioFormat.Builder().setSampleRate(Sound.RATE)
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
+                        .setBufferSizeInBytes(Math.max(min, 7680))
+                        .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY).build();
+                track.play();
+                var in = new DataInputStream(s.getInputStream());
+                float volume = -1;
+                while (alive) {
+                    if (in.readInt() == 0) {
+                        byte[] pcm = new byte[in.readInt()];
+                        in.readFully(pcm);
+                        track.write(pcm, 0, pcm.length);
+                    } else {
+                        float light = in.readFloat(), now = in.readFloat();
+                        if (now != volume) {
+                            volume = now;
+                            audio.setStreamVolume(AudioManager.STREAM_MUSIC,
+                                    Math.round(now * audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), 0);
+                        }
+                        if (light >= 0) runOnUiThread(() -> {
+                            var attrs = getWindow().getAttributes();
+                            attrs.screenBrightness = Math.min(1, light);
+                            getWindow().setAttributes(attrs);
+                        });
+                    }
+                }
+            } catch (Exception e) {
+                if (alive) SystemClock.sleep(1000);
+            } finally {
+                if (track != null) track.release();
+            }
+        }
+    }
+
+    private Socket handshake(String address, int port) throws IOException {
         Socket s = new Socket();
         try {
-            s.connect(new InetSocketAddress(address, FoldService.PORT), 4000);
+            s.connect(new InetSocketAddress(address, port), 4000);
             s.setSoTimeout(6000);
             s.setTcpNoDelay(true);
             var o = new DataOutputStream(s.getOutputStream());
@@ -515,11 +565,13 @@ public class Main extends Activity {
             @Override public void surfaceCreated(SurfaceHolder h) {
                 alive = true;
                 new Thread(() -> receive(h.getSurface())).start();
+                if (right && !test) new Thread(() -> follow()).start();
             }
             @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int ht) { }
             @Override public void surfaceDestroyed(SurfaceHolder h) {
                 alive = false;
                 try { if (socket != null) socket.close(); } catch (IOException ignored) { }
+                try { if (side != null) side.close(); } catch (IOException ignored) { }
             }
         });
     }
