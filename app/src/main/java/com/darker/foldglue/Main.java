@@ -35,6 +35,41 @@ public class Main extends Activity {
         host_ = new FrameLayout(this);
         setContentView(host_);
         startPage(0);
+        if (getIntent().getBooleanExtra("unfold", false)) {
+            getIntent().removeExtra("unfold");
+            pageA();
+            startServer();
+        } else if (!triedAuto) autoConnect();
+        triedAuto = true;
+    }
+
+    // один раз за запуск, чтобы кнопка «Выход» не подключала снова
+    private static boolean triedAuto;
+
+    /** B помнит прошлое подключение: ищет A в сети, а если тот молчит, идёт по старому адресу. */
+    private void autoConnect() {
+        int code = getPreferences(0).getInt("lastCode", 0);
+        String saved = getPreferences(0).getString("ip", "");
+        if (code == 0) return;
+        toast("Ищу прошлый телефон A…");
+        new Thread(() -> {
+            String address = saved;
+            try (DatagramSocket u = new DatagramSocket()) {
+                u.setBroadcast(true);
+                u.setSoTimeout(1500);
+                byte[] ask = "FOLD?".getBytes();
+                u.send(new DatagramPacket(ask, ask.length, InetAddress.getByName("255.255.255.255"), FoldService.FIND_PORT));
+                var reply = new DatagramPacket(new byte[128], 128);
+                u.receive(reply);
+                address = reply.getAddress().getHostAddress();
+            } catch (IOException silent) { }
+            String target = address;
+            runOnUiThread(() -> {
+                if (!onStart || alive || isFinishing()) return;
+                pin = code;
+                join(target);
+            });
+        }).start();
     }
 
     @Override public void onBackPressed() {
@@ -152,6 +187,8 @@ public class Main extends Activity {
         onStart = false;
         Style st = new Style(this);
         LinearLayout box = page(st, "Телефон A");
+        getPreferences(0).edit().remove("lastCode").apply(); // теперь это A, а не B
+        pin = getPreferences(0).getInt("code", pin);
         TextView info = new TextView(st.c);
         info.setText("Код для B: " + pin);
         info.setTextSize(20);
@@ -407,10 +444,16 @@ public class Main extends Activity {
         new Thread(() -> {
             try {
                 Socket s = handshake(address);
-                runOnUiThread(() -> { joining = false; view(address, !address.equals("127.0.0.1"), s); });
+                runOnUiThread(() -> {
+                    joining = false;
+                    if (!address.equals("127.0.0.1"))
+                        getPreferences(0).edit().putInt("lastCode", pin).putString("ip", address).apply();
+                    view(address, !address.equals("127.0.0.1"), s);
+                });
             } catch (IOException e) {
                 runOnUiThread(() -> {
                     joining = false;
+                    pin = getPreferences(0).getInt("code", pin); // вернуть свой код после попытки B
                     toast(e instanceof Rejected ? "A не принял код (после 5 ошибок ждать 5 минут)"
                             : "Не достучался до " + address);
                 });
