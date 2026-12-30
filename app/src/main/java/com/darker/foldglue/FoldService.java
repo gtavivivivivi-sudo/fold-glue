@@ -12,11 +12,13 @@ import java.util.concurrent.*;
 
 /** Отдельный процесс app_process (uid shell): виртуальный экран, кодер, сервер, ввод. */
 public class FoldService {
-    static final int W = 1440, H = 1600, PORT = 7345, FIND_PORT = 7346, MAGIC = 0x464F4C44;
+    static final int W = 976, H = 1088, PORT = 7345, FIND_PORT = 7346, MAGIC = 0x464F4C44;
     private final java.util.concurrent.atomic.AtomicInteger peers = new java.util.concurrent.atomic.AtomicInteger();
     private final Context context;
     private final List<BlockingQueue<byte[]>> clients = new CopyOnWriteArrayList<>();
     private volatile byte[] config;
+    // кто отстал: пропускаем им кадры до ближайшего ключевого
+    private final Set<BlockingQueue<byte[]>> stale = ConcurrentHashMap.newKeySet();
     private MediaCodec encoder;
     private VirtualDisplay display;
     private long downTime;
@@ -71,7 +73,7 @@ public class FoldService {
         if (started) return;
             MediaFormat f = MediaFormat.createVideoFormat("video/avc", W, H);
             f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-            f.setInteger(MediaFormat.KEY_BIT_RATE, 10_000_000);
+            f.setInteger(MediaFormat.KEY_BIT_RATE, 4_000_000);
             f.setInteger(MediaFormat.KEY_FRAME_RATE, 60);
             f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
             f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000);
@@ -84,7 +86,7 @@ public class FoldService {
             // public, own content, touch, decorations (там и стартует лаунчер), trusted,
             // своя группа, всегда разблокирован, свой фокус
             int flags = 1 | 8 | 64 | 256 | 512 | 1024 | 2048 | 4096 | 1 << 14;
-            display = ctor.newInstance(context).createVirtualDisplay("fold", W, H, 280, surface, flags);
+            display = ctor.newInstance(context).createVirtualDisplay("fold", W, H, 190, surface, flags);
             ServerSocket server = new ServerSocket(PORT);
             encoder.start();
             new Thread(this::pump).start();
@@ -124,16 +126,30 @@ public class FoldService {
             buf.get(data);
             encoder.releaseOutputBuffer(i, false);
             if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) config = data;
-            else for (var q : clients) if (!q.offer(data)) { q.clear(); q.offer(new byte[0]); }
+            else {
+                boolean key = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
+                for (var q : clients) {
+                    if (key) stale.remove(q);
+                    else if (stale.contains(q)) continue;
+                    if (!q.offer(data)) { q.clear(); stale.add(q); keyFrame(); }
+                }
+            }
         }
     }
 
+    private void keyFrame() {
+        Bundle sync = new Bundle();
+        sync.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
+        encoder.setParameters(sync);
+    }
+
     private void serve(Socket s, int pin) {
-        BlockingQueue<byte[]> q = new LinkedBlockingQueue<>(60);
+        BlockingQueue<byte[]> q = new LinkedBlockingQueue<>(6);
         Thread writer = null;
         boolean remote = false;
         try (s) {
             s.setTcpNoDelay(true);
+            s.setSendBufferSize(64 * 1024); // большой буфер = большая задержка
             DataInputStream in = new DataInputStream(s.getInputStream());
             DataOutputStream out = new DataOutputStream(s.getOutputStream());
             s.setSoTimeout(5000);
@@ -162,15 +178,14 @@ public class FoldService {
                 } catch (Exception ignored) { }
             });
             writer.start();
-            Bundle sync = new Bundle();
-            sync.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
-            encoder.setParameters(sync);
+            keyFrame();
             while (true) {
                 if (in.readByte() == 0) touch(in); else command(in.readByte());
             }
         } catch (Exception ignored) {
         } finally {
             clients.remove(q);
+            stale.remove(q);
             if (remote) peers.decrementAndGet();
             if (writer != null) writer.interrupt();
         }

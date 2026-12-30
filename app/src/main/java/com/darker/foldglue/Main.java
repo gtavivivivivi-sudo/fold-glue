@@ -444,6 +444,9 @@ public class Main extends Activity {
         first = ready;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().setDecorFitsSystemWindows(false);
+        var attrs = getWindow().getAttributes();
+        attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        getWindow().setAttributes(attrs);
         var bars = getWindow().getInsetsController();
         bars.hide(WindowInsets.Type.systemBars());
         bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
@@ -500,6 +503,13 @@ public class Main extends Activity {
         buttons.setTranslationY(side);
         buttons.animate().translationY(0).setStartDelay(300).setDuration(350);
         setContentView(root);
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> v.post(() -> {
+            var lp = screen.getLayoutParams();
+            if (lp.width == v.getWidth() * 2 && lp.height == v.getHeight()) return;
+            lp.width = v.getWidth() * 2;
+            lp.height = v.getHeight();
+            screen.setLayoutParams(lp);
+        }));
 
         screen.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder h) {
@@ -536,6 +546,7 @@ public class Main extends Activity {
                 MediaFormat f = MediaFormat.createVideoFormat("video/avc", FoldService.W, FoldService.H);
                 f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2_000_000);
                 f.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+                f.setInteger(MediaFormat.KEY_PRIORITY, 0);
                 decoder = MediaCodec.createDecoderByType("video/avc");
                 // слабые декодеры не берут 1440x1600, тогда программный
                 if (!decoder.getCodecInfo().getCapabilitiesForType("video/avc").getVideoCapabilities()
