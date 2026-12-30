@@ -245,8 +245,8 @@ public class Main extends Activity {
             if (server != null) server.destroy();
             var m = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
             m.setAccessible(true);
-            String script = "pkill -f 'foldglue[.]FoldService'; sleep 0.3; CLASSPATH='" + getPackageCodePath()
-                    + "' exec app_process /system/bin com.darker.foldglue.FoldService " + pin + " 2>&1";
+            String script = "pkill -x foldglue_srv; sleep 0.3; CLASSPATH='" + getPackageCodePath()
+                    + "' exec app_process /system/bin --nice-name=foldglue_srv com.darker.foldglue.FoldService " + pin + " 2>&1";
             p = (java.lang.Process) m.invoke(null, new String[]{"sh", "-c", script}, null, null);
         } catch (Exception e) { report(e.toString()); return; }
         server = p;
@@ -264,7 +264,9 @@ public class Main extends Activity {
                 }
             } catch (Exception ignored) { }
             if (!ready && server == p) runOnUiThread(() -> {
-                synchronized (output) { report("Сервер завершился.\n" + String.join("\n", output)); }
+                synchronized (output) { String code = "?";
+                    try { code = String.valueOf(p.waitFor()); } catch (InterruptedException ignored) { }
+                    report("Сервер завершился, код " + code + ".\n" + String.join("\n", output)); }
             });
         }).start();
         host_.postDelayed(() -> {
