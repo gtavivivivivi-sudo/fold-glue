@@ -375,6 +375,13 @@ public class Main extends Activity {
     }
 
     private View placeholder;
+    private TextView diag;
+    private volatile String problem = "";
+
+    private void status(String text) {
+        String all = text + (problem.isEmpty() ? "" : "\nОшибка: " + problem);
+        runOnUiThread(() -> { if (diag != null) diag.setText(all); });
+    }
     private Socket first;
 
     private View makePlaceholder(Style st, int width) {
@@ -403,6 +410,11 @@ public class Main extends Activity {
         text.setTextSize(18);
         text.setGravity(Gravity.CENTER);
         card.addView(text);
+        diag = new TextView(st.c);
+        diag.setTextColor(0xCCFFFFFF);
+        diag.setTextSize(12);
+        diag.setGravity(Gravity.CENTER);
+        card.addView(diag);
         back.addView(card, new FrameLayout.LayoutParams(width * 4 / 5, -2, Gravity.CENTER));
         picture.animate().alpha(0.4f).setDuration(900).withEndAction(new Runnable() {
             boolean dim;
@@ -515,7 +527,9 @@ public class Main extends Activity {
             MediaCodec decoder = null;
             Socket ready = first;
             first = null;
+            status("Подключаюсь к " + host);
             try (Socket s = ready != null ? ready : handshake(host)) {
+                status("Связь есть, жду настройки видео");
                 socket = s;
                 out = new DataOutputStream(s.getOutputStream());
                 DataInputStream in = new DataInputStream(s.getInputStream());
@@ -523,6 +537,13 @@ public class Main extends Activity {
                 f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2_000_000);
                 f.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
                 decoder = MediaCodec.createDecoderByType("video/avc");
+                // слабые декодеры не берут 1440x1600, тогда программный
+                if (!decoder.getCodecInfo().getCapabilitiesForType("video/avc").getVideoCapabilities()
+                        .isSizeSupported(FoldService.W, FoldService.H)) {
+                    decoder.release();
+                    decoder = MediaCodec.createByCodecName("c2.android.avc.decoder");
+                }
+                final String codec = decoder.getName();
                 decoder.configure(f, surface, null, 0);
                 decoder.start();
                 final MediaCodec d = decoder;
@@ -536,12 +557,16 @@ public class Main extends Activity {
                             d.releaseOutputBuffer(i, true);
                             if (!shown) { shown = true; waiting(false); }
                         }
-                    } catch (IllegalStateException stopped) { }
+                    } catch (IllegalStateException e) {
+                        if (alive) { problem = "декодер: " + e.getMessage(); status(codec); waiting(true); }
+                    }
                 }).start();
                 int flags = MediaCodec.BUFFER_FLAG_CODEC_CONFIG;
+                int packets = 0;
                 while (alive) {
                     byte[] data = new byte[in.readInt()];
                     in.readFully(data);
+                    if (packets++ % 15 == 0) status(codec + "\nпакетов получено: " + packets);
                     int i = d.dequeueInputBuffer(-1);
                     d.getInputBuffer(i).put(data);
                     d.queueInputBuffer(i, 0, data.length, System.nanoTime() / 1000, flags);
@@ -551,6 +576,8 @@ public class Main extends Activity {
                 alive = false;
                 runOnUiThread(() -> { toast("A не принял код"); recreate(); });
             } catch (Exception e) {
+                problem = e.getClass().getSimpleName() + ": " + e.getMessage();
+                status("Переподключаюсь");
                 if (alive) { waiting(true); SystemClock.sleep(1000); }
             } finally {
                 out = null;
