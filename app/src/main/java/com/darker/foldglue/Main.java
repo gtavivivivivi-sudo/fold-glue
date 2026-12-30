@@ -318,7 +318,7 @@ public class Main extends Activity {
         return handshake(address, FoldService.PORT);
     }
 
-    private volatile Socket side;
+    private volatile Socket sideSocket;
 
     /** Только на B: играет звук A и повторяет его яркость и громкость. */
     private void follow() {
@@ -327,7 +327,7 @@ public class Main extends Activity {
         while (alive) {
             AudioTrack track = null;
             try (Socket s = handshake(host, FoldService.SIDE_PORT)) {
-                side = s;
+                sideSocket = s;
                 track = new AudioTrack.Builder()
                         .setAudioFormat(new AudioFormat.Builder().setSampleRate(Sound.RATE)
                                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -571,7 +571,7 @@ public class Main extends Activity {
             @Override public void surfaceDestroyed(SurfaceHolder h) {
                 alive = false;
                 try { if (socket != null) socket.close(); } catch (IOException ignored) { }
-                try { if (side != null) side.close(); } catch (IOException ignored) { }
+                try { if (sideSocket != null) sideSocket.close(); } catch (IOException ignored) { }
             }
         });
     }
