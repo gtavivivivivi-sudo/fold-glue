@@ -504,8 +504,7 @@ public class Main extends Activity {
         FrameLayout root = new FrameLayout(this);
         SurfaceView screen = new SurfaceView(this);
         var size = getWindowManager().getMaximumWindowMetrics().getBounds();
-        root.addView(screen, new FrameLayout.LayoutParams(size.width() * 2, size.height()));
-        if (right) screen.setTranslationX(-size.width());
+        root.addView(screen, new FrameLayout.LayoutParams(-1, -1));
         screen.setOnTouchListener((v, e) -> { send(e, v.getWidth(), v.getHeight()); return true; });
         placeholder = makePlaceholder(new Style(this), size.width());
         root.addView(placeholder, new FrameLayout.LayoutParams(-1, -1));
@@ -544,7 +543,8 @@ public class Main extends Activity {
             swap.setPadding(side / 5, side / 5, side / 5, side / 5);
             swap.setOnClickListener(v -> {
                 right = !right;
-                screen.animate().translationX(right ? -size.width() : 0).setDuration(300);
+                // другая половина идёт отдельным потоком, поэтому переподключаемся
+                try { if (socket != null) socket.close(); } catch (IOException ignored) { }
             });
             buttons.addView(swap, new LinearLayout.LayoutParams(side, side));
         }
@@ -553,14 +553,6 @@ public class Main extends Activity {
         buttons.setTranslationY(side);
         buttons.animate().translationY(0).setStartDelay(300).setDuration(350);
         setContentView(root);
-        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> v.post(() -> {
-            var lp = screen.getLayoutParams();
-            if (lp.width == v.getWidth() * 2 && lp.height == v.getHeight()) return;
-            lp.width = v.getWidth() * 2;
-            lp.height = v.getHeight();
-            screen.setLayoutParams(lp);
-        }));
-
         screen.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder h) {
                 alive = true;
@@ -593,16 +585,18 @@ public class Main extends Activity {
             try (Socket s = ready != null ? ready : handshake(host)) {
                 status("Связь есть, жду настройки видео");
                 socket = s;
-                out = new DataOutputStream(s.getOutputStream());
+                var hello = new DataOutputStream(s.getOutputStream());
+                hello.writeInt(right ? 1 : 0);
+                out = hello;
                 DataInputStream in = new DataInputStream(s.getInputStream());
-                MediaFormat f = MediaFormat.createVideoFormat("video/avc", FoldService.W, FoldService.H);
+                MediaFormat f = MediaFormat.createVideoFormat("video/avc", FoldService.W / 2, FoldService.H);
                 f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2_000_000);
                 f.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
                 f.setInteger(MediaFormat.KEY_PRIORITY, 0);
                 decoder = MediaCodec.createDecoderByType("video/avc");
                 // слабые декодеры не берут 1440x1600, тогда программный
                 if (!decoder.getCodecInfo().getCapabilitiesForType("video/avc").getVideoCapabilities()
-                        .isSizeSupported(FoldService.W, FoldService.H)) {
+                        .isSizeSupported(FoldService.W / 2, FoldService.H)) {
                     decoder.release();
                     decoder = MediaCodec.createByCodecName("c2.android.avc.decoder");
                 }
@@ -656,7 +650,7 @@ public class Main extends Activity {
             d.write(new byte[]{0, (byte) e.getActionMasked(), (byte) e.getActionIndex(), (byte) e.getPointerCount()});
             for (int i = 0; i < e.getPointerCount(); i++) {
                 d.writeInt(e.getPointerId(i));
-                d.writeFloat(e.getX(i) * FoldService.W / w);
+                d.writeFloat(((right ? 1 : 0) + e.getX(i) / w) * FoldService.W / 2);
                 d.writeFloat(e.getY(i) * FoldService.H / h);
             }
         } catch (IOException impossible) { }
