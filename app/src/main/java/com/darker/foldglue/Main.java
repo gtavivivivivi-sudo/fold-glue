@@ -137,24 +137,6 @@ public class Main extends Activity {
     }
 
     /** Достаёт из системного лога строки о сервисе (logcat от имени shell). */
-    private String startedAt = "";
-
-    private void withLog(String error) {
-        new Thread(() -> {
-            String log;
-            try {
-                var m = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
-                m.setAccessible(true);
-                var p = (java.lang.Process) m.invoke(null, new String[]{"sh", "-c",
-                        "echo '--- процессы'; ps -A -o USER,PID,NAME | grep -E 'foldglue|shizuku'; echo '--- лог с момента запуска'; "
-                        + "logcat -d -T '" + startedAt + "' | grep -iE 'shizuku|rikka|UserService|FoldService|foldglue:fold|AndroidRuntime|avc: denied.*foldglue' | tail -n 80"}, null, null);
-                log = new String(p.getInputStream().readAllBytes());
-            } catch (Exception e) { log = "лог не прочитался: " + e; }
-            String all = error + "\n\n" + log;
-            runOnUiThread(() -> { if (!isFinishing()) report(all); });
-        }).start();
-    }
-
     /** Окно с ошибкой, текст можно скопировать. */
     private void report(String error) {
         String text = error + "\n\nAndroid " + Build.VERSION.RELEASE
@@ -247,24 +229,50 @@ public class Main extends Activity {
         }
         var args = new Shizuku.UserServiceArgs(new ComponentName(this, FoldService.class))
                 .daemon(false).processNameSuffix("fold").version(5);
-        toast("Запускаю сервис…");
-        startedAt = new java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(new java.util.Date());
-        final boolean[] answered = {false};
+        launch();
+    }
+
+    private static java.lang.Process server;
+    private volatile boolean ready, peer;
+
+    /** Свой сервер через app_process: UserService от Shizuku на части прошивок падает. */
+    private void launch() {
+        toast("Запускаю сервер…");
+        ready = peer = false;
+        var output = new java.util.ArrayDeque<String>();
+        java.lang.Process p;
+        try {
+            if (server != null) server.destroy();
+            var m = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
+            m.setAccessible(true);
+            String script = "pkill -f 'foldglue[.]FoldService'; sleep 0.3; CLASSPATH='" + getPackageCodePath()
+                    + "' exec app_process /system/bin com.darker.foldglue.FoldService " + pin + " 2>&1";
+            p = (java.lang.Process) m.invoke(null, new String[]{"sh", "-c", script}, null, null);
+        } catch (Exception e) { report(e.toString()); return; }
+        server = p;
+        new Thread(() -> {
+            try (var in = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+                for (String line; (line = in.readLine()) != null; ) {
+                    if (line.equals("PEER")) peer = true;
+                    else if (line.equals("READY")) {
+                        ready = true;
+                        runOnUiThread(() -> { if (test) join("127.0.0.1"); else waitForB(); });
+                    } else synchronized (output) {
+                        output.add(line);
+                        if (output.size() > 40) output.poll();
+                    }
+                }
+            } catch (Exception ignored) { }
+            if (!ready && server == p) runOnUiThread(() -> {
+                synchronized (output) { report("Сервер завершился.\n" + String.join("\n", output)); }
+            });
+        }).start();
         host_.postDelayed(() -> {
-            if (!answered[0] && !isFinishing()) withLog("Сервис Shizuku не ответил за 10 секунд.");
+            if (ready || server != p || isFinishing()) return;
+            synchronized (output) { report("Сервер не ответил за 10 секунд.\n" + String.join("\n", output)); }
+            server = null;
+            p.destroy();
         }, 10_000);
-        Shizuku.bindUserService(args, new ServiceConnection() {
-            @Override public void onServiceConnected(ComponentName n, IBinder binder) {
-                answered[0] = true;
-                try {
-                    IFold fold = IFold.Stub.asInterface(binder);
-                    fold.start(pin);
-                    if (test) join("127.0.0.1");
-                    else waitForB(fold);
-                } catch (Exception e) { report(e.toString()); }
-            }
-            @Override public void onServiceDisconnected(ComponentName n) { toast("Сервис отвалился"); }
-        });
     }
 
     private void search(Style st, LinearLayout found, EditText ip) {
@@ -344,7 +352,7 @@ public class Main extends Activity {
         }).start();
     }
 
-    private void waitForB(IFold fold) {
+    private void waitForB() {
         onStart = false;
         Style st = new Style(this);
         LinearLayout box = page(st, "Жду телефон B");
@@ -358,8 +366,7 @@ public class Main extends Activity {
         box.postDelayed(new Runnable() {
             @Override public void run() {
                 if (!box.isAttachedToWindow() || alive) return;
-                try { if (fold.hasPeer()) join("127.0.0.1"); }
-                catch (RemoteException e) { toast("Сервис отвалился"); return; }
+                if (peer) join("127.0.0.1");
                 box.postDelayed(this, 500);
             }
         }, 500);

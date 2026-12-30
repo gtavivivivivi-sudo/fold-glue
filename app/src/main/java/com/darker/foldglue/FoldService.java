@@ -10,8 +10,8 @@ import java.net.*;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** Работает в процессе Shizuku (uid shell): виртуальный экран, кодер, сервер, ввод. */
-public class FoldService extends IFold.Stub {
+/** Отдельный процесс app_process (uid shell): виртуальный экран, кодер, сервер, ввод. */
+public class FoldService {
     static final int W = 1440, H = 1600, PORT = 7345, FIND_PORT = 7346, MAGIC = 0x464F4C44;
     private final java.util.concurrent.atomic.AtomicInteger peers = new java.util.concurrent.atomic.AtomicInteger();
     private final Context context;
@@ -46,11 +46,29 @@ public class FoldService extends IFold.Stub {
         };
     }
 
-    @Override public void destroy() { System.exit(0); }
-
-    @Override public synchronized void start(int pin) {
-        if (started) return;
+    /** О состоянии сообщаем приложению строками в stdout. */
+    public static void main(String[] args) {
         try {
+            Looper.prepareMainLooper();
+            Class<?> type = Class.forName("android.app.ActivityThread");
+            var ctor = type.getDeclaredConstructor();
+            ctor.setAccessible(true);
+            Object thread = ctor.newInstance();
+            var current = type.getDeclaredField("sCurrentActivityThread");
+            current.setAccessible(true);
+            current.set(null, thread);
+            Context system = (Context) type.getMethod("getSystemContext").invoke(thread);
+            new FoldService(system).start(Integer.parseInt(args[0]));
+            System.out.println("READY");
+            Looper.loop();
+        } catch (Throwable e) {
+            e.printStackTrace(System.out);
+            System.exit(1);
+        }
+    }
+
+    public synchronized void start(int pin) throws Exception {
+        if (started) return;
             MediaFormat f = MediaFormat.createVideoFormat("video/avc", W, H);
             f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
             f.setInteger(MediaFormat.KEY_BIT_RATE, 10_000_000);
@@ -78,14 +96,8 @@ public class FoldService extends IFold.Stub {
             }).start();
             new Thread(this::answerSearch).start();
             started = true;
-        } catch (Throwable e) { // Error тоже ловим, иначе процесс молча умирает
-            var trace = new StringWriter();
-            (e.getCause() != null ? e.getCause() : e).printStackTrace(new PrintWriter(trace));
-            throw new IllegalStateException(trace.toString());
-        }
-    }
 
-    @Override public boolean hasPeer() { return peers.get() > 0; }
+    }
 
     /** Отвечает телефону B на поиск по локальной сети. */
     private void answerSearch() {
@@ -137,7 +149,7 @@ public class FoldService extends IFold.Stub {
             out.write(config);
             clients.add(q);
             remote = !s.getInetAddress().isLoopbackAddress();
-            if (remote) peers.incrementAndGet();
+            if (remote && peers.incrementAndGet() > 0) System.out.println("PEER");
             writer = new Thread(() -> {
                 try {
                     while (true) {
