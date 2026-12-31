@@ -26,7 +26,7 @@ public class FoldService {
     private final long[] lockedUntil = new long[2];
 
     /** 5 неверных кодов подряд: приём кодов закрыт на 5 минут. */
-    private synchronized boolean allowed(int got, int pin, boolean local) {
+    synchronized boolean allowed(int got, int pin, boolean local) {
         int k = local ? 1 : 0;
         long now = SystemClock.elapsedRealtime();
         if (now < lockedUntil[k]) return false;
@@ -133,6 +133,8 @@ public class FoldService {
                 }
             }).start();
             new Thread(this::answerSearch).start();
+            new Web(this);
+            loadCalibration();
             ServerSocket side = new ServerSocket(SIDE_PORT);
             new Thread(() -> {
                 while (true) {
@@ -495,7 +497,7 @@ public class FoldService {
     private synchronized void hinge(int half, boolean near, float z) throws Exception {
         facing[half] = z;
         if (half == 1) covered = near;
-        boolean now = covered || (facing[0] * facing[1] < 0 && Math.abs(facing[0]) > 5 && Math.abs(facing[1]) > 5);
+        boolean now = (useNear && covered) || (useTilt && opposite(tilt));
         long time = SystemClock.uptimeMillis();
         if (now != pending) { pending = now; since = time; }
         if (now == folded || time - since < 600 || coverId < 0) return;
@@ -503,6 +505,92 @@ public class FoldService {
         int main = display.getDisplay().getDisplayId();
         String task = topTask(folded ? main : coverId);
         if (task != null) run("am", "display", "move-stack", task, String.valueOf(folded ? coverId : main));
+    }
+
+    private boolean useNear = true, useTilt = true, calibrating;
+    private float tilt = 5;
+    private static final File CALIBRATION = new File("/data/local/tmp/foldglue_cal");
+
+    private boolean opposite(float limit) {
+        return facing[0] * facing[1] < 0 && Math.abs(facing[0]) > limit && Math.abs(facing[1]) > limit;
+    }
+
+    /** Пять раз «сложи / разложи» по сигналу: узнаём, каким датчикам верить. */
+    private void calibrate() {
+        if (calibrating) return;
+        calibrating = true;
+        new Thread(() -> {
+            int near = 0, turned = 0;
+            float weakest = 9;
+            for (int i = 1; i <= 5; i++) {
+                System.out.println("CAL Сложи (" + i + " из 5)");
+                SystemClock.sleep(3500);
+                synchronized (this) {
+                    if (covered) near++;
+                    if (opposite(2)) {
+                        turned++;
+                        weakest = Math.min(weakest, Math.min(Math.abs(facing[0]), Math.abs(facing[1])));
+                    }
+                }
+                System.out.println("CAL Разложи");
+                SystemClock.sleep(3000);
+            }
+            synchronized (this) {
+                if (near < 4 && turned < 4) System.out.println("CAL Не вышло: датчики не видят складывание");
+                else {
+                    useNear = near >= 4;
+                    useTilt = turned >= 4;
+                    if (useTilt) tilt = Math.max(2, weakest * 0.7f);
+                    try (var w = new PrintWriter(CALIBRATION)) { w.print(useNear + " " + useTilt + " " + tilt); }
+                    catch (IOException e) { e.printStackTrace(System.out); }
+                    System.out.println("CAL Готово: приближение " + near + "/5, наклон " + turned + "/5");
+                }
+                calibrating = false;
+            }
+        }).start();
+    }
+
+    private void loadCalibration() {
+        try (var r = new Scanner(CALIBRATION)) {
+            useNear = Boolean.parseBoolean(r.next());
+            useTilt = Boolean.parseBoolean(r.next());
+            tilt = Float.parseFloat(r.next());
+        } catch (Exception none) { }
+    }
+
+    VirtualDisplay coverDisplay(int width, int height, int density, Surface surface) throws Exception {
+        var ctor = DisplayManager.class.getDeclaredConstructor(Context.class);
+        ctor.setAccessible(true);
+        VirtualDisplay own = ctor.newInstance(context).createVirtualDisplay("web", width, height, density, surface,
+                1 | 8 | 64 | 512 | 1024 | 2048 | 4096 | 1 << 14);
+        coverId = own.getDisplay().getDisplayId();
+        return own;
+    }
+
+    void coverGone() {
+        coverId = -1;
+        folded = false;
+    }
+
+    void webTouch(int action, int x, int y) throws Exception {
+        if (coverId < 0) return;
+        target.set(coverId);
+        var props = new MotionEvent.PointerProperties[]{new MotionEvent.PointerProperties()};
+        var coords = new MotionEvent.PointerCoords[]{new MotionEvent.PointerCoords()};
+        props[0].toolType = MotionEvent.TOOL_TYPE_FINGER;
+        coords[0].x = x;
+        coords[0].y = y;
+        coords[0].pressure = 1;
+        coords[0].size = 1;
+        long now = SystemClock.uptimeMillis();
+        if (action == MotionEvent.ACTION_DOWN) downTime = now;
+        inject(action, 0, now, props, coords);
+    }
+
+    void webCommand(int cmd) throws Exception {
+        if (coverId < 0 || cmd > 7) return;
+        target.set(coverId);
+        command(cmd);
     }
 
     private void key(int code) throws Exception {
@@ -521,6 +609,7 @@ public class FoldService {
     /** 3 = закрыть верхнее приложение, остальное клавиши. */
     private void command(int cmd) throws Exception {
         if (cmd >= 10) { relayout(cmd - 10); return; }
+        if (cmd == 8) { calibrate(); return; }
         String id = String.valueOf(displayId());
         if (cmd == 6 || cmd == 7) {
             int main = display.getDisplay().getDisplayId();

@@ -374,7 +374,16 @@ public class Main extends Activity {
         new Thread(() -> {
             try (var in = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
                 for (String line; (line = in.readLine()) != null; ) {
-                    if (line.equals("PEER")) peer = true;
+                    if (line.startsWith("CAL ")) {
+                        String text = line.substring(4);
+                        runOnUiThread(() -> {
+                            toast(text);
+                            var tone = new android.media.ToneGenerator(AudioManager.STREAM_NOTIFICATION, 100);
+                            tone.startTone(text.startsWith("Сложи") ? android.media.ToneGenerator.TONE_PROP_BEEP2
+                                    : android.media.ToneGenerator.TONE_PROP_BEEP, 200);
+                            host_.postDelayed(tone::release, 500);
+                        });
+                    } else if (line.equals("PEER")) peer = true;
                     else if (line.equals("READY")) {
                         ready = true;
                         runOnUiThread(() -> { if (test) join("127.0.0.1"); else waitForB(); });
@@ -532,6 +541,16 @@ public class Main extends Activity {
         }).start();
     }
 
+    private String localAddress() {
+        try {
+            for (var n : java.util.Collections.list(NetworkInterface.getNetworkInterfaces()))
+                for (var a : java.util.Collections.list(n.getInetAddresses()))
+                    if (a instanceof Inet4Address && a.isSiteLocalAddress() && !n.getName().startsWith("tun"))
+                        return a.getHostAddress();
+        } catch (SocketException ignored) { }
+        return "IP-телефона-A";
+    }
+
     private void waitForB() {
         onStart = false;
         Style st = new Style(this);
@@ -540,6 +559,10 @@ public class Main extends Activity {
         info.setText("Код для B: " + pin);
         info.setTextSize(24);
         add(box, info);
+        TextView web = new TextView(st.c);
+        web.setText("iPhone как обложка (Safari, та же сеть):\nhttp://" + localAddress() + ":" + Web.PORT + "/?c=" + pin);
+        web.setTextIsSelectable(true);
+        add(box, web);
         add(box, new ProgressBar(st.c));
         add(box, big(st, "Показать без B", R.drawable.ic_left, () -> join("127.0.0.1")));
         show(box, st, 1);
@@ -692,6 +715,12 @@ public class Main extends Activity {
                 move.setOnClickListener(v -> write(new byte[]{1, (byte) cmd}));
                 buttons.addView(move, new LinearLayout.LayoutParams(-2, side));
             }
+        }
+        if (primary && !test) {
+            Button tune = st.button();
+            tune.setText("Калибр.");
+            tune.setOnClickListener(v -> write(new byte[]{1, 8}));
+            buttons.addView(tune, new LinearLayout.LayoutParams(-2, side));
         }
         autoHide(buttons);
         root.addView(buttons, new FrameLayout.LayoutParams(-2, -2,
