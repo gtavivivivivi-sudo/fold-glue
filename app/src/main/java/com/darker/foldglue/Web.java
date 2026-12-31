@@ -12,8 +12,10 @@ class Web {
     static final int PORT = 7348;
     private final FoldService host;
     private volatile int generation;
+    private final int pin;
 
-    Web(FoldService host) throws IOException {
+    Web(FoldService host, int pin) throws IOException {
+        this.pin = pin;
         this.host = host;
         ServerSocket server = new ServerSocket(PORT);
         new Thread(() -> {
@@ -36,7 +38,7 @@ class Web {
                 if (kv.length == 2 && kv[1].matches("\\d{1,8}")) q.put(kv[0], Integer.parseInt(kv[1]));
             }
             OutputStream out = s.getOutputStream();
-            if (!host.allowed(q.getOrDefault("c", -1), false)) { reply(out, "403 Forbidden", "неверный код"); return; }
+            if (!host.allowed(q.getOrDefault("c", -1), pin, false)) { reply(out, "403 Forbidden", "неверный код"); return; }
             if (url.startsWith("/stream")) stream(out, q.getOrDefault("w", 720), q.getOrDefault("h", 1280));
             else if (url.startsWith("/t?")) { host.webTouch(q.get("a"), q.get("x"), q.get("y")); reply(out, "200 OK", ""); }
             else if (url.startsWith("/k?")) { host.webCommand(q.get("n")); reply(out, "200 OK", ""); }

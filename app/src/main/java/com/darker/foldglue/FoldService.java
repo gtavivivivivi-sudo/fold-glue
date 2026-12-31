@@ -133,7 +133,7 @@ public class FoldService {
                 }
             }).start();
             new Thread(this::answerSearch).start();
-            new Web(this);
+            new Web(this, pin);
             loadCalibration();
             ServerSocket side = new ServerSocket(SIDE_PORT);
             new Thread(() -> {
