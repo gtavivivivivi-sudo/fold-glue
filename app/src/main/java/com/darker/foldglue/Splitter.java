@@ -10,7 +10,11 @@ import java.util.concurrent.*;
 /** Виртуальный экран -> OpenGL -> два кодера, каждому своя половина. */
 class Splitter {
     private final float[] matrix = new float[16];
-    private final EGLSurface[] targets = new EGLSurface[2];
+    private final EGLSurface[] targets = new EGLSurface[3];
+    // внешний экран (телефон C): весь кадр, рисуем только когда нужен
+    private Surface extra;
+    private int extraWidth, extraHeight;
+    private java.util.function.BooleanSupplier extraWanted;
     private EGLDisplay egl;
     private EGLContext context;
     private int matrixHandle;
@@ -23,7 +27,12 @@ class Splitter {
 
     private final int span;
 
-    Splitter(Surface left, Surface right, int width, int height, int fps, int span) throws Exception {
+    Splitter(Surface left, Surface right, int width, int height, int fps, int span,
+            Surface extra, int extraWidth, int extraHeight, java.util.function.BooleanSupplier extraWanted) throws Exception {
+        this.extra = extra;
+        this.extraWidth = extraWidth;
+        this.extraHeight = extraHeight;
+        this.extraWanted = extraWanted;
         this.span = span;
         this.width = width;
         this.height = height;
@@ -46,8 +55,8 @@ class Splitter {
                 EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, 0x3142, 1, EGL14.EGL_NONE}, 0, configs, 0, 1, count, 0);
         context = EGL14.eglCreateContext(egl, configs[0], EGL14.EGL_NO_CONTEXT,
                 new int[]{EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE}, 0);
-        Surface[] out = {left, right};
-        for (int i = 0; i < 2; i++)
+        Surface[] out = {left, right, extra};
+        for (int i = 0; i < 3; i++)
             targets[i] = EGL14.eglCreateWindowSurface(egl, configs[0], out[i], new int[]{EGL14.EGL_NONE}, 0);
         if (!EGL14.eglMakeCurrent(egl, targets[0], targets[0], context)) throw new IllegalStateException("EGL " + EGL14.eglGetError());
 
@@ -116,10 +125,12 @@ class Splitter {
 
     private void draw() {
         drawn = SystemClock.uptimeMillis();
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < 3; i++) {
+            if (i == 2 && !extraWanted.getAsBoolean()) continue;
             EGL14.eglMakeCurrent(egl, targets[i], targets[i], context);
             // полный кадр, сдвинутый так, что в окно попадает только своя половина
-            if (FoldService.STACKED) GLES20.glViewport(0, (i - 1) * height, width, 2 * height); // A сверху
+            if (i == 2) GLES20.glViewport(0, 0, extraWidth, extraHeight);
+            else if (FoldService.STACKED) GLES20.glViewport(0, (i - 1) * height, width, 2 * height); // A сверху
             else GLES20.glViewport(-i * width, 0, span * width, height);
             GLES20.glUniformMatrix4fv(matrixHandle, 1, false, matrix, 0);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);

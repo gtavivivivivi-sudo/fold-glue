@@ -290,7 +290,14 @@ public class Main extends Activity {
             catch (NumberFormatException e) { toast("Введи код"); return; }
             String address = ip.getText().toString().trim();
             getPreferences(0).edit().putString("ip", address).apply();
+            external = false;
             join(address);
+        }));
+        add(box, big(st, "Телефон C (внешний экран)", R.drawable.ic_swap, () -> {
+            try { pin = Integer.parseInt(code.getText().toString()); }
+            catch (NumberFormatException e) { toast("Введи код"); return; }
+            external = true;
+            join(ip.getText().toString().trim());
         }));
         add(box, big(st, "Клавиатура (режим ноутбука)", R.drawable.ic_settings, () -> {
             try { pin = Integer.parseInt(code.getText().toString()); }
@@ -509,7 +516,7 @@ public class Main extends Activity {
                 Socket s = handshake(address);
                 runOnUiThread(() -> {
                     joining = false;
-                    if (!address.equals("127.0.0.1"))
+                    if (!address.equals("127.0.0.1") && !external)
                         getPreferences(0).edit().putInt("lastCode", pin).putString("ip", address).apply();
                     view(address, !address.equals("127.0.0.1"), s);
                 });
@@ -625,6 +632,9 @@ public class Main extends Activity {
 
         FrameLayout root = new FrameLayout(this);
         SurfaceView screen = new SurfaceView(this);
+        screenView = screen;
+        if (external) setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> v.post(this::fit));
         var size = getWindowManager().getMaximumWindowMetrics().getBounds();
         root.addView(screen, new FrameLayout.LayoutParams(-1, -1));
         screen.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
@@ -683,7 +693,7 @@ public class Main extends Activity {
             @Override public void surfaceCreated(SurfaceHolder h) {
                 alive = true;
                 new Thread(() -> receive(h.getSurface())).start();
-                if (right && !test) new Thread(() -> follow()).start();
+                if (right && !test && !external) new Thread(() -> follow()).start();
             }
             @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int ht) { }
             @Override public void surfaceDestroyed(SurfaceHolder h) {
@@ -775,6 +785,8 @@ public class Main extends Activity {
         setContentView(root);
     }
 
+    private boolean external; // телефон C
+    private int deskW = 1440, deskH = 1600;
     private boolean primary; // это телефон A: его поворот задаёт раскладку
 
     private int wantedMode(int current) {
@@ -790,6 +802,18 @@ public class Main extends Activity {
         if (alive && primary && wantedMode(mode) != mode) write(new byte[]{1, (byte) (10 + wantedMode(mode))});
     }
 
+    private SurfaceView screenView;
+
+    /** C: вписываем весь стол без искажений. */
+    private void fit() {
+        if (!external || screenView == null) return;
+        View parent = (View) screenView.getParent();
+        float scale = Math.min(parent.getWidth() / (float) deskW, parent.getHeight() / (float) deskH);
+        var lp = new FrameLayout.LayoutParams((int) (deskW * scale), (int) (deskH * scale), Gravity.CENTER);
+        if (screenView.getLayoutParams().width != lp.width || screenView.getLayoutParams().height != lp.height)
+            screenView.setLayoutParams(lp);
+    }
+
     private void receive(Surface surface) {
         while (alive && surface.isValid()) {
             MediaCodec decoder = null;
@@ -800,19 +824,27 @@ public class Main extends Activity {
                 status("Связь есть, жду настройки видео");
                 socket = s;
                 var hello = new DataOutputStream(s.getOutputStream());
-                hello.writeInt(right ? 1 : 0);
+                hello.writeInt(external ? 3 : right ? 1 : 0);
                 out = hello;
                 DataInputStream in = new DataInputStream(s.getInputStream());
                 mode = in.readInt();
                 FoldService.STACKED = mode == 1;
                 FoldService.W = mode == 2 ? 3200 : mode == 1 ? 1600 : 1440;
                 FoldService.H = mode == 2 ? 720 : mode == 1 ? 1440 : 1600;
-                if (!primary) runOnUiThread(() -> setRequestedOrientation(mode == 0 || mode == 3
+                if (external) { } // C крутится сам по себе
+                else if (!primary) runOnUiThread(() -> setRequestedOrientation(mode == 0 || mode == 3
                         ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                         : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE));
                 else if (wantedMode(mode) != mode) write(new byte[]{1, (byte) (10 + wantedMode(mode))});
                 int vw = FoldService.STACKED ? FoldService.W : FoldService.W / 2;
                 int vh = FoldService.STACKED ? FoldService.H / 2 : FoldService.H;
+                if (external) {
+                    deskW = mode >= 2 ? FoldService.W / 2 : FoldService.W;
+                    deskH = FoldService.H;
+                    vw = deskW / 2;
+                    vh = deskH / 2;
+                    runOnUiThread(this::fit);
+                }
                 MediaFormat f = MediaFormat.createVideoFormat("video/avc", vw, vh);
                 f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2_000_000);
                 f.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
@@ -879,8 +911,8 @@ public class Main extends Activity {
                     float x = k < history ? e.getHistoricalX(i, k) : e.getX(i);
                     float y = k < history ? e.getHistoricalY(i, k) : e.getY(i);
                     d.writeInt(e.getPointerId(i));
-                    d.writeFloat(FoldService.STACKED ? x * FoldService.W / w : ((right ? 1 : 0) + x / w) * FoldService.W / 2);
-                    d.writeFloat(FoldService.STACKED ? ((right ? 1 : 0) + y / h) * FoldService.H / 2 : y * FoldService.H / h);
+                    d.writeFloat(external ? x * deskW / w : FoldService.STACKED ? x * FoldService.W / w : ((right ? 1 : 0) + x / w) * FoldService.W / 2);
+                    d.writeFloat(external ? y * deskH / h : FoldService.STACKED ? ((right ? 1 : 0) + y / h) * FoldService.H / 2 : y * FoldService.H / h);
                 }
             }
         } catch (IOException impossible) { }

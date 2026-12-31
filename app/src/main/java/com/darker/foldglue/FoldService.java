@@ -18,7 +18,7 @@ public class FoldService {
     static final int PORT = 7345, FIND_PORT = 7346, SIDE_PORT = 7347, MAGIC = 0x464F4C44;
     private final java.util.concurrent.atomic.AtomicInteger peers = new java.util.concurrent.atomic.AtomicInteger();
     private final Context context;
-    private final Half[] halves = {new Half(), new Half()};
+    private final Half[] halves = {new Half(), new Half(), new Half()};
     private VirtualDisplay display;
     private long downTime;
     // [0] из сети, [1] с самого телефона
@@ -90,7 +90,12 @@ public class FoldService {
             halves[i] = new Half();
             halves[i].create(w, h, fps, mbps * 1_000_000);
         }
-        splitter = new Splitter(halves[0].surface, halves[1].surface, w, h, fps, FULL ? 1 : 2);
+        // третий поток для телефона C: весь экран в половинном размере
+        int cw = (FULL ? W / 2 : W) * percent / 200 / 16 * 16, ch = H * percent / 200 / 16 * 16;
+        Half third = halves[2] = new Half();
+        third.create(cw, ch, fps, mbps * 500_000);
+        splitter = new Splitter(halves[0].surface, halves[1].surface, w, h, fps, FULL ? 1 : 2,
+                third.surface, cw, ch, () -> third.config == null || !third.clients.isEmpty());
         for (Half each : halves) new Thread(each::pump).start();
     }
 
@@ -230,7 +235,7 @@ public class FoldService {
                 System.out.println("PEER");
                 while (true) input(in, -1);
             }
-            half = halves[which == 1 ? 1 : 0];
+            half = halves[which == 3 ? 2 : which == 1 ? 1 : 0];
             out.writeInt(STACKED ? 1 : !FULL ? 0 : H == 720 ? 2 : 3);
             viewers.add(s);
             for (int i = 0; half.config == null && i < 60; i++) SystemClock.sleep(50);
@@ -239,7 +244,7 @@ public class FoldService {
             out.writeInt(config.length);
             out.write(config);
             half.clients.add(q);
-            remote = !s.getInetAddress().isLoopbackAddress();
+            remote = half != halves[2] && !s.getInetAddress().isLoopbackAddress();
             if (remote && peers.incrementAndGet() > 0) System.out.println("PEER");
             writer = new Thread(() -> {
                 try {
@@ -255,7 +260,7 @@ public class FoldService {
             writer.start();
             half.keyFrame();
             while (true) {
-                input(in, half == halves[1] ? 1 : 0);
+                input(in, half == halves[2] ? -2 : half == halves[1] ? 1 : 0);
             }
         } catch (Exception ignored) {
         } finally {
@@ -337,7 +342,7 @@ public class FoldService {
     private synchronized void bridge(int half, int action, int index, MotionEvent.PointerProperties[] props,
             MotionEvent.PointerCoords[] coords) throws Exception {
         if (half < 0) { // тачпад B шлёт в координатах 1600x720, экран мог повернуться
-            for (var c : coords) {
+            if (half == -1) for (var c : coords) {
                 c.x *= (FULL ? W / 2 : W) / 1600f;
                 c.y *= H / 720f;
             }
