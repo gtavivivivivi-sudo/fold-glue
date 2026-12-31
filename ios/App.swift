@@ -1,0 +1,226 @@
+import SwiftUI
+import AVFoundation
+
+@main struct FoldGlueApp: App {
+    var body: some Scene { WindowGroup { Root() } }
+}
+
+struct Root: View {
+    @AppStorage("ip") private var ip = ""
+    @AppStorage("code") private var code = ""
+    @State private var link: Link?
+    @State private var error = ""
+
+    var body: some View {
+        if let link {
+            VStack(spacing: 0) {
+                Screen(link: link)
+                HStack {
+                    Button("Назад") { link.command(0) }.frame(maxWidth: .infinity)
+                    Button("Домой") { link.command(1) }.frame(maxWidth: .infinity)
+                    Button("Сюда") { link.command(6) }.frame(maxWidth: .infinity)
+                    Button("Туда") { link.command(7) }.frame(maxWidth: .infinity)
+                    Button("Выход") { link.close(); self.link = nil }.frame(maxWidth: .infinity)
+                }.padding(.vertical, 10)
+            }
+            .background(Color.black)
+            .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        } else {
+            VStack(spacing: 16) {
+                Text("FoldGlue C").font(.largeTitle)
+                TextField("IP телефона A", text: $ip).keyboardType(.numbersAndPunctuation)
+                TextField("Код с телефона A", text: $code).keyboardType(.numberPad)
+                Button("Подключиться") {
+                    guard let pin = Int32(code) else { error = "Введи код"; return }
+                    error = ""
+                    let new = Link(host: ip.trimmingCharacters(in: .whitespaces), pin: pin)
+                    new.failed = { message in error = message; link = nil }
+                    link = new
+                }.buttonStyle(.borderedProminent)
+                Text(error).foregroundColor(.red)
+            }.textFieldStyle(.roundedBorder).padding(32)
+        }
+    }
+}
+
+/// Протокол тот же, что у Android-телефона C (порт 7345, режим 4).
+final class Link {
+    let host: String
+    let pin: Int32
+    var failed: (String) -> Void = { _ in }
+    private var fd: Int32 = -1
+    private var generation = 0
+    private let writer = DispatchQueue(label: "write")
+
+    init(host: String, pin: Int32) { self.host = host; self.pin = pin }
+
+    func close() {
+        generation += 1
+        if fd >= 0 { shutdown(fd, SHUT_RDWR); Darwin.close(fd); fd = -1 }
+    }
+
+    func start(width: Int32, height: Int32, layer: AVSampleBufferDisplayLayer) {
+        close()
+        let mine = generation
+        Thread.detachNewThread { [self] in
+            let s = socket(AF_INET, SOCK_STREAM, 0)
+            var address = sockaddr_in()
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_port = UInt16(7345).bigEndian
+            inet_pton(AF_INET, host, &address.sin_addr)
+            var on: Int32 = 1
+            setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, 4)
+            let ok = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+            }
+            func fail(_ message: String) {
+                DispatchQueue.main.async { if mine == self.generation { self.close(); self.failed(message) } }
+            }
+            guard ok == 0 else { Darwin.close(s); fail("Не достучался до \(host). Разрешён доступ к локальной сети?"); return }
+            fd = s
+
+            func read(_ count: Int) -> Data? {
+                var data = Data(count: count)
+                var done = 0
+                while done < count {
+                    let got = data.withUnsafeMutableBytes { recv(s, $0.baseAddress! + done, count - done, 0) }
+                    if got <= 0 { return nil }
+                    done += got
+                }
+                return data
+            }
+            func int() -> Int? { read(4).map { $0.reduce(0) { $0 << 8 | Int($1) } } }
+
+            send(bytes(0x464F4C44) + bytes(pin))
+            guard int() == 0x464F4C44, read(1)?.first == 1 else { fail("A не принял код"); return }
+            send(bytes(4) + bytes(width) + bytes(height) + bytes(width * 160 / 390))
+            guard int() != nil, let length = int(), let config = read(length) else { fail("A не прислал видео"); return }
+
+            let sets = units(config)
+            var format: CMVideoFormatDescription?
+            if sets.count >= 2 {
+                let sps = [UInt8](sets[0]), pps = [UInt8](sets[1])
+                sps.withUnsafeBufferPointer { a in
+                    pps.withUnsafeBufferPointer { b in
+                        let pointers = [a.baseAddress!, b.baseAddress!]
+                        let sizes = [a.count, b.count]
+                        _ = CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: nil, parameterSetCount: 2,
+                            parameterSetPointers: pointers, parameterSetSizes: sizes, nalUnitHeaderLength: 4, formatDescriptionOut: &format)
+                    }
+                }
+            }
+            guard let format else { fail("Непонятный формат видео"); return }
+
+            while mine == generation, let size = int(), let packet = read(size) {
+                var avcc = Data()
+                for unit in units(packet) { avcc += bytes(Int32(unit.count)) + unit }
+                var block: CMBlockBuffer?
+                CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: avcc.count,
+                    blockAllocator: nil, customBlockSource: nil, offsetToData: 0, dataLength: avcc.count,
+                    flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block)
+                guard let block else { continue }
+                _ = avcc.withUnsafeBytes {
+                    CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: avcc.count)
+                }
+                var sample: CMSampleBuffer?
+                var total = avcc.count
+                CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: 1,
+                    sampleTimingEntryCount: 0, sampleTimingArray: nil, sampleSizeEntryCount: 1, sampleSizeArray: &total,
+                    sampleBufferOut: &sample)
+                guard let sample else { continue }
+                if let list = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) {
+                    let first = unsafeBitCast(CFArrayGetValueAtIndex(list, 0), to: CFMutableDictionary.self)
+                    CFDictionarySetValue(first, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
+                        Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+                }
+                if layer.sampleBufferRenderer.status == .failed { layer.sampleBufferRenderer.flush() }
+                layer.sampleBufferRenderer.enqueue(sample)
+            }
+            fail("Связь потеряна")
+        }
+    }
+
+    func send(_ data: Data) {
+        let s = fd
+        writer.async { if s >= 0 { _ = data.withUnsafeBytes { Darwin.send(s, $0.baseAddress!, data.count, 0) } } }
+    }
+
+    func command(_ n: UInt8) { send(Data([1, n])) }
+}
+
+func bytes(_ value: Int32) -> Data { withUnsafeBytes(of: value.bigEndian) { Data($0) } }
+
+/// Режет поток Annex B на NAL-блоки.
+func units(_ data: Data) -> [Data] {
+    let b = [UInt8](data)
+    var starts: [(Int, Int)] = []
+    var i = 0
+    while i + 2 < b.count {
+        if b[i] == 0 && b[i + 1] == 0 && b[i + 2] == 1 {
+            starts.append((i > 0 && b[i - 1] == 0 ? i - 1 : i, i + 3))
+            i += 3
+        } else { i += 1 }
+    }
+    return starts.indices.map { n in Data(b[starts[n].1 ..< (n + 1 < starts.count ? starts[n + 1].0 : b.count)]) }
+}
+
+struct Screen: UIViewRepresentable {
+    let link: Link
+    func makeUIView(context: Context) -> VideoView { VideoView(link: link) }
+    func updateUIView(_ view: VideoView, context: Context) {}
+}
+
+final class VideoView: UIView {
+    override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
+    private let link: Link
+    private var sent = CGSize.zero
+    private var last = CGSize.zero
+    private var fingers: [UITouch] = []
+
+    init(link: Link) {
+        self.link = link
+        super.init(frame: .zero)
+        isMultipleTouchEnabled = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.size != last, bounds.width > 0 else { return }
+        last = bounds.size
+        let scale = min(UIScreen.main.scale, 1080 / min(bounds.width, bounds.height))
+        sent = CGSize(width: Int(bounds.width * scale) / 16 * 16, height: Int(bounds.height * scale) / 16 * 16)
+        link.start(width: Int32(sent.width), height: Int32(sent.height), layer: layer as! AVSampleBufferDisplayLayer)
+    }
+
+    private func report(_ action: UInt8, _ index: Int) {
+        var data = Data([0, action, UInt8(index), UInt8(fingers.count)])
+        for (id, touch) in fingers.enumerated() {
+            let p = touch.location(in: self)
+            let x = Float(p.x / bounds.width * sent.width), y = Float(p.y / bounds.height * sent.height)
+            data += bytes(Int32(id)) + bytes(Int32(bitPattern: x.bitPattern)) + bytes(Int32(bitPattern: y.bitPattern))
+        }
+        link.send(data)
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches where fingers.count < 10 {
+            fingers.append(touch)
+            report(fingers.count == 1 ? 0 : 5, fingers.count - 1)
+        }
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if !fingers.isEmpty { report(2, 0) }
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            guard let index = fingers.firstIndex(of: touch) else { continue }
+            report(fingers.count == 1 ? 1 : 6, index)
+            fingers.remove(at: index)
+        }
+    }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if !fingers.isEmpty { report(3, 0) }
+        fingers.removeAll()
+    }
+}

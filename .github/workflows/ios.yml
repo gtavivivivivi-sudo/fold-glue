@@ -1,0 +1,19 @@
+name: iOS
+on:
+  workflow_dispatch:
+  push:
+    paths: ['ios/**', '.github/workflows/ios.yml']
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Сборка неподписанного IPA (подпишет AltStore)
+        run: |
+          mkdir -p Payload/FoldGlue.app
+          xcrun -sdk iphoneos swiftc -parse-as-library -swift-version 5 -O -target arm64-apple-ios17.0 ios/App.swift -o Payload/FoldGlue.app/FoldGlue
+          cp ios/Info.plist Payload/FoldGlue.app/
+          zip -qr FoldGlue.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: fold-glue-ipa, path: FoldGlue.ipa }
