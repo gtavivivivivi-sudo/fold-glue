@@ -500,7 +500,7 @@ public class FoldService {
         boolean now = (useNear && covered) || (useTilt && opposite(tilt));
         long time = SystemClock.uptimeMillis();
         if (now != pending) { pending = now; since = time; }
-        if (now == folded || time - since < 600 || coverId < 0) return;
+        if (now == folded || time - since < 600 || coverId < 0 || calibrating) return;
         folded = now;
         int main = display.getDisplay().getDisplayId();
         String task = topTask(folded ? main : coverId);
@@ -522,32 +522,46 @@ public class FoldService {
         new Thread(() -> {
             int near = 0, turned = 0;
             float weakest = 9;
+            countdown(0, "Калибровка: 5 раз. Приготовься", 5);
             for (int i = 1; i <= 5; i++) {
-                System.out.println("CAL Сложи (" + i + " из 5)");
-                SystemClock.sleep(3500);
-                synchronized (this) {
-                    if (covered) near++;
-                    if (opposite(2)) {
-                        turned++;
-                        weakest = Math.min(weakest, Math.min(Math.abs(facing[0]), Math.abs(facing[1])));
+                countdown(0, "Приготовься складывать (" + i + " из 5)", 3);
+                // засчитываем складывание в любой момент окна, а не только в конце
+                boolean sawNear = false;
+                float best = 0;
+                for (int tick = 0; tick < 70; tick++) {
+                    if (tick % 10 == 0) System.out.println("CAL " + (tick == 0 ? 1 : 0) + " СЛОЖИ СЕЙЧАС (" + i + " из 5): " + (7 - tick / 10));
+                    synchronized (this) {
+                        sawNear |= covered;
+                        if (opposite(2)) best = Math.max(best, Math.min(Math.abs(facing[0]), Math.abs(facing[1])));
                     }
+                    SystemClock.sleep(100);
                 }
-                System.out.println("CAL Разложи");
-                SystemClock.sleep(3000);
+                if (sawNear) near++;
+                if (best > 0) { turned++; weakest = Math.min(weakest, best); }
+                System.out.println("CAL 2 РАЗЛОЖИ");
+                SystemClock.sleep(1000);
+                countdown(0, "Разложи и подожди", 4);
             }
             synchronized (this) {
-                if (near < 4 && turned < 4) System.out.println("CAL Не вышло: датчики не видят складывание");
+                if (near < 4 && turned < 4) System.out.println("CAL 1 Не вышло: датчики не видят складывание");
                 else {
                     useNear = near >= 4;
                     useTilt = turned >= 4;
                     if (useTilt) tilt = Math.max(2, weakest * 0.7f);
                     try (var w = new PrintWriter(CALIBRATION)) { w.print(useNear + " " + useTilt + " " + tilt); }
                     catch (IOException e) { e.printStackTrace(System.out); }
-                    System.out.println("CAL Готово: приближение " + near + "/5, наклон " + turned + "/5");
+                    System.out.println("CAL 1 Готово: приближение " + near + "/5, наклон " + turned + "/5");
                 }
                 calibrating = false;
             }
         }).start();
+    }
+
+    private void countdown(int beep, String text, int seconds) {
+        for (int left = seconds; left > 0; left--) {
+            System.out.println("CAL " + (left == seconds ? beep : 0) + " " + text + ": " + left);
+            SystemClock.sleep(1000);
+        }
     }
 
     private void loadCalibration() {

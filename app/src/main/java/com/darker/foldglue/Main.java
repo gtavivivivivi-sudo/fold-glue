@@ -375,14 +375,7 @@ public class Main extends Activity {
             try (var in = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
                 for (String line; (line = in.readLine()) != null; ) {
                     if (line.startsWith("CAL ")) {
-                        String text = line.substring(4);
-                        runOnUiThread(() -> {
-                            toast(text);
-                            var tone = new android.media.ToneGenerator(AudioManager.STREAM_MUSIC, 100);
-                            tone.startTone(text.startsWith("Сложи") ? android.media.ToneGenerator.TONE_PROP_BEEP2
-                                    : android.media.ToneGenerator.TONE_PROP_BEEP, 200);
-                            host_.postDelayed(tone::release, 500);
-                        });
+                        runOnUiThread(() -> calibration(line.charAt(4) - '0', line.substring(6)));
                     } else if (line.equals("PEER")) peer = true;
                     else if (line.equals("READY")) {
                         ready = true;
@@ -539,6 +532,29 @@ public class Main extends Activity {
                 });
             }
         }).start();
+    }
+
+    private TextView prompt;
+
+    /** Крупная подсказка калибровки. Сигналы: один = сложи или итог, двойной = разложи. */
+    private void calibration(int beep, String text) {
+        if (prompt == null || !prompt.isAttachedToWindow()) {
+            prompt = new TextView(this);
+            prompt.setTextSize(34);
+            prompt.setTextColor(0xFFFFFFFF);
+            prompt.setBackgroundColor(0xDD000000);
+            prompt.setGravity(Gravity.CENTER);
+            addContentView(prompt, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+        }
+        prompt.setText(text);
+        if (text.startsWith("Готово") || text.startsWith("Не вышло")) {
+            TextView done = prompt;
+            done.postDelayed(() -> ((ViewGroup) done.getParent()).removeView(done), 6000);
+        }
+        if (beep == 0) return;
+        var tone = new android.media.ToneGenerator(AudioManager.STREAM_MUSIC, 100);
+        tone.startTone(beep == 2 ? android.media.ToneGenerator.TONE_PROP_BEEP2 : android.media.ToneGenerator.TONE_PROP_BEEP, 300);
+        host_.postDelayed(tone::release, 600);
     }
 
     private String localAddress() {
