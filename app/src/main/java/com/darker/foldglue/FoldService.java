@@ -78,7 +78,7 @@ public class FoldService {
             int flags = 1 | 8 | 64 | 256 | 512 | 1024 | 2048 | 4096 | 1 << 14;
             display = ctor.newInstance(context).createVirtualDisplay("fold", W, H, 280, splitter.input, flags);
             ServerSocket server = new ServerSocket(PORT);
-            for (Half h : halves) new Thread(h::pump).start();
+            for (Half each : halves) new Thread(each::pump).start();
             new Thread(() -> {
                 while (true) {
                     try { Socket s = server.accept(); new Thread(() -> serve(s, pin)).start(); }
