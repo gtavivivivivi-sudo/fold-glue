@@ -30,6 +30,7 @@ public class Main extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
         // заставка растворяется, слегка увеличиваясь
         getSplashScreen().setOnExitAnimationListener(splash -> splash.animate().alpha(0).scaleX(1.15f).scaleY(1.15f)
                 .setStartDelay(150).setDuration(300).withEndAction(splash::remove));
@@ -252,6 +253,11 @@ public class Main extends Activity {
         slider(box, st, "Битрейт на половину", "mbps", 2, 12, 1, 6, " Мбит/с");
         slider(box, st, "Плотность (меньше = мельче)", "dpi", 200, 360, 10, 280, " dpi");
         toggle(box, st, "Передавать звук на B", "sound");
+        CompoundButton stacked = st.toggle();
+        stacked.setText("Горизонтально: A сверху, B снизу");
+        stacked.setChecked(opt("stacked", 0) == 1);
+        stacked.setOnCheckedChangeListener((v, on) -> getPreferences(0).edit().putInt("stacked", on ? 1 : 0).apply());
+        add(box, stacked);
         head(box, st, "Панель кнопок (на этом телефоне)");
         slider(box, st, "Прятать через", "hide", 0, 15, 1, 4, " с (0 = никогда)");
         slider(box, st, "Видимость", "alpha", 20, 100, 10, 70, "%");
@@ -259,7 +265,7 @@ public class Main extends Activity {
         toggle(box, st, "Громкость и яркость как на A", "sync");
         add(box, big(st, "Сбросить всё", R.drawable.ic_close, () -> {
             var e = getPreferences(0).edit();
-            for (String key : new String[]{"fps", "scale", "mbps", "dpi", "sound", "hide", "alpha", "sync"}) e.remove(key);
+            for (String key : new String[]{"fps", "scale", "mbps", "dpi", "sound", "hide", "alpha", "sync", "stacked"}) e.remove(key);
             e.apply();
             options(0);
         }));
@@ -358,7 +364,7 @@ public class Main extends Activity {
             m.setAccessible(true);
             String script = "pkill -x foldglue_srv; sleep 0.3; CLASSPATH='" + getPackageCodePath()
                     + "' exec app_process /system/bin --nice-name=foldglue_srv com.darker.foldglue.FoldService " + pin + " " + opt("fps", 60) + " " + opt("scale", 100) + " " + opt("mbps", 6) + " " + opt("dpi", 280)
-                    + " " + opt("sound", 1) + " " + (test ? 0 : opt("laptop", 0)) + " 2>&1";
+                    + " " + opt("sound", 1) + " " + (test ? 0 : opt("laptop", 0)) + " " + opt("stacked", 0) + " 2>&1";
             p = (java.lang.Process) m.invoke(null, new String[]{"sh", "-c", script}, null, null);
         } catch (Exception e) { report(e.toString()); return; }
         server = p;
@@ -608,10 +614,6 @@ public class Main extends Activity {
 
     private void view(String address, boolean isRight, Socket ready) {
         if (alive) return;
-        boolean lid = !isRight && !test && opt("laptop", 0) == 1 && server != null;
-        FoldService.W = lid ? 3200 : 1440;
-        FoldService.H = lid ? 720 : 1600;
-        if (lid) setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         host = address;
         right = isRight;
         first = ready;
@@ -732,6 +734,7 @@ public class Main extends Activity {
         socket = s;
         out = o;
         alive = true;
+        FoldService.STACKED = false;
         FoldService.W = 3200;
         FoldService.H = 720;
         right = false;
@@ -787,14 +790,23 @@ public class Main extends Activity {
                 hello.writeInt(right ? 1 : 0);
                 out = hello;
                 DataInputStream in = new DataInputStream(s.getInputStream());
-                MediaFormat f = MediaFormat.createVideoFormat("video/avc", FoldService.W / 2, FoldService.H);
+                int mode = in.readInt();
+                FoldService.STACKED = mode == 1;
+                FoldService.W = mode == 2 ? 3200 : mode == 1 ? 1600 : 1440;
+                FoldService.H = mode == 2 ? 720 : mode == 1 ? 1440 : 1600;
+                runOnUiThread(() -> setRequestedOrientation(mode == 0
+                        ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE));
+                int vw = FoldService.STACKED ? FoldService.W : FoldService.W / 2;
+                int vh = FoldService.STACKED ? FoldService.H / 2 : FoldService.H;
+                MediaFormat f = MediaFormat.createVideoFormat("video/avc", vw, vh);
                 f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2_000_000);
                 f.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
                 f.setInteger(MediaFormat.KEY_PRIORITY, 0);
                 decoder = MediaCodec.createDecoderByType("video/avc");
                 // слабые декодеры не берут 1440x1600, тогда программный
                 if (!decoder.getCodecInfo().getCapabilitiesForType("video/avc").getVideoCapabilities()
-                        .isSizeSupported(FoldService.W / 2, FoldService.H)) {
+                        .isSizeSupported(vw, vh)) {
                     decoder.release();
                     decoder = MediaCodec.createByCodecName("c2.android.avc.decoder");
                 }
@@ -853,8 +865,8 @@ public class Main extends Activity {
                     float x = k < history ? e.getHistoricalX(i, k) : e.getX(i);
                     float y = k < history ? e.getHistoricalY(i, k) : e.getY(i);
                     d.writeInt(e.getPointerId(i));
-                    d.writeFloat(((right ? 1 : 0) + x / w) * FoldService.W / 2);
-                    d.writeFloat(y * FoldService.H / h);
+                    d.writeFloat(FoldService.STACKED ? x * FoldService.W / w : ((right ? 1 : 0) + x / w) * FoldService.W / 2);
+                    d.writeFloat(FoldService.STACKED ? ((right ? 1 : 0) + y / h) * FoldService.H / 2 : y * FoldService.H / h);
                 }
             }
         } catch (IOException impossible) { }

@@ -13,6 +13,7 @@ import java.util.concurrent.*;
 /** Отдельный процесс app_process (uid shell): виртуальный экран, кодер, сервер, ввод. */
 public class FoldService {
     static int W = 1440, H = 1600; // ноутбук: 3200x720, A получает половину 1600x720
+    static boolean STACKED; // телефоны горизонтально, один над другим
     static final int PORT = 7345, FIND_PORT = 7346, SIDE_PORT = 7347, MAGIC = 0x464F4C44;
     private final java.util.concurrent.atomic.AtomicInteger peers = new java.util.concurrent.atomic.AtomicInteger();
     private final Context context;
@@ -58,6 +59,7 @@ public class FoldService {
             current.set(null, thread);
             Context system = (Context) type.getMethod("getSystemContext").invoke(thread);
             if (args[6].equals("1")) { W = 3200; H = 720; }
+            else if (args[7].equals("1")) { STACKED = true; W = 1600; H = 1440; }
             new FoldService(system).start(Integer.parseInt(args[0]), Integer.parseInt(args[1]), Integer.parseInt(args[2]),
                     Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5].equals("1"));
             System.out.println("READY");
@@ -74,7 +76,7 @@ public class FoldService {
         withSound = sound;
         if (started) return;
             // меньше качество = меньше пикселей в потоке, размер интерфейса не меняется
-            int w = W / 2 * percent / 100 / 16 * 16, h = H * percent / 100 / 16 * 16;
+            int w = (STACKED ? W : W / 2) * percent / 100 / 16 * 16, h = (STACKED ? H / 2 : H) * percent / 100 / 16 * 16;
             for (Half half : halves) half.create(w, h, fps, mbps * 1_000_000);
             Splitter splitter = new Splitter(halves[0].surface, halves[1].surface, w, h, fps, W == 3200 ? 1 : 2);
             var ctor = DisplayManager.class.getDeclaredConstructor(Context.class);
@@ -191,6 +193,7 @@ public class FoldService {
                 while (true) input(in, 0);
             }
             half = halves[which == 1 ? 1 : 0];
+            out.writeInt(W == 3200 ? 2 : STACKED ? 1 : 0); // раскладка: книжка, стопка, ноутбук
             for (int i = 0; half.config == null && i < 60; i++) SystemClock.sleep(50);
             byte[] config = half.config;
             if (config == null) return;
@@ -296,12 +299,13 @@ public class FoldService {
         if (main == null) main = new Handler(Looper.getMainLooper());
         long now = SystemClock.uptimeMillis();
         float x = coords[0].x, y = coords[0].y;
-        boolean single = props.length == 1, atSeam = W < 3200 && Math.abs(x - W / 2) < EDGE;
+        boolean single = props.length == 1, atSeam = W < 3200 && Math.abs(STACKED ? y - H / 2 : x - W / 2) < EDGE;
+        float along = STACKED ? y : x, across = STACKED ? x : y;
         if (action == MotionEvent.ACTION_DOWN) {
-            startX[half] = x;
+            startX[half] = along;
             if (release != null) {
                 main.removeCallbacks(release);
-                if (single && half != releasedHalf && atSeam && Math.abs(y - releasedY) < REACH) {
+                if (single && half != releasedHalf && atSeam && Math.abs(across - releasedY) < REACH) {
                     release = null; // тот же палец перешёл на соседний экран
                     carriedHalf = half;
                     carriedId = releasedId;
@@ -316,10 +320,10 @@ public class FoldService {
         }
         if (half == carriedHalf && single) props[0].id = carriedId;
         // задерживаем только свайп в сторону шва, обычные тапы идут сразу
-        if (action == MotionEvent.ACTION_UP && single && atSeam && Math.abs(x - startX[half]) > 60) {
+        if (action == MotionEvent.ACTION_UP && single && atSeam && Math.abs(along - startX[half]) > 60) {
             releasedHalf = half;
             releasedId = props[0].id;
-            releasedY = y;
+            releasedY = across;
             release = new Runnable() {
                 @Override public void run() {
                     synchronized (FoldService.this) {

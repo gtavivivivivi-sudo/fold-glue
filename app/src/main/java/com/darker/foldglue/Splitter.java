@@ -104,7 +104,8 @@ class Splitter {
         for (int i = 0; i < 2; i++) {
             EGL14.eglMakeCurrent(egl, targets[i], targets[i], context);
             // полный кадр, сдвинутый так, что в окно попадает только своя половина
-            GLES20.glViewport(-i * width, 0, span * width, height);
+            if (FoldService.STACKED) GLES20.glViewport(0, (i - 1) * height, width, 2 * height); // A сверху
+            else GLES20.glViewport(-i * width, 0, span * width, height);
             GLES20.glUniformMatrix4fv(matrixHandle, 1, false, matrix, 0);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
             EGLExt.eglPresentationTimeANDROID(egl, targets[i], System.nanoTime());
