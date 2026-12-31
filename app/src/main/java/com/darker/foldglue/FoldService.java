@@ -591,6 +591,7 @@ public class FoldService {
         target.set(coverId);
         var props = new MotionEvent.PointerProperties[]{new MotionEvent.PointerProperties()};
         var coords = new MotionEvent.PointerCoords[]{new MotionEvent.PointerCoords()};
+        props[0].id = 0; // по умолчанию -1, такое касание система отвергает
         props[0].toolType = MotionEvent.TOOL_TYPE_FINGER;
         coords[0].x = x;
         coords[0].y = y;
