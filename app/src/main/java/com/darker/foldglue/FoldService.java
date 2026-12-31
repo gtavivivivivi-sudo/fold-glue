@@ -233,7 +233,8 @@ public class FoldService {
         half.clients.add(q);
         new Thread(half::pump).start();
         try {
-            target.set(own.getDisplay().getDisplayId());
+            coverId = own.getDisplay().getDisplayId();
+            target.set(coverId);
             for (int i = 0; half.config == null && i < 60; i++) SystemClock.sleep(50);
             byte[] config = half.config;
             if (config == null) return;
@@ -253,6 +254,8 @@ public class FoldService {
             half.keyFrame();
             while (true) input(in, -2);
         } finally {
+            coverId = -1;
+            folded = false;
             half.done = true;
             own.release();
         }
@@ -467,6 +470,11 @@ public class FoldService {
         if (type == 0) touch(in, half);
         else if (type == 1) command(in.readByte());
         else if (type == 3) key(in.readInt());
+        else if (type == 4) {
+            boolean near = in.readByte() == 1;
+            float z = in.readFloat();
+            if (half >= 0) hinge(half, near, z);
+        }
         else {
             String text = in.readUTF();
             KeyEvent[] events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray());
@@ -476,6 +484,25 @@ public class FoldService {
                 key(KeyEvent.KEYCODE_PASTE);
             }
         }
+    }
+
+    private final float[] facing = new float[2];
+    private boolean covered, folded, pending;
+    private long since;
+    private volatile int coverId = -1;
+
+    /** Сложено: датчик B перекрыт или экраны смотрят в разные стороны. Держится 0,6 с. */
+    private synchronized void hinge(int half, boolean near, float z) throws Exception {
+        facing[half] = z;
+        if (half == 1) covered = near;
+        boolean now = covered || (facing[0] * facing[1] < 0 && Math.abs(facing[0]) > 5 && Math.abs(facing[1]) > 5);
+        long time = SystemClock.uptimeMillis();
+        if (now != pending) { pending = now; since = time; }
+        if (now == folded || time - since < 600 || coverId < 0) return;
+        folded = now;
+        int main = display.getDisplay().getDisplayId();
+        String task = topTask(folded ? main : coverId);
+        if (task != null) run("am", "display", "move-stack", task, String.valueOf(folded ? coverId : main));
     }
 
     private void key(int code) throws Exception {

@@ -253,6 +253,7 @@ public class Main extends Activity {
         slider(box, st, "Битрейт на половину", "mbps", 2, 12, 1, 6, " Мбит/с");
         slider(box, st, "Плотность (меньше = мельче)", "dpi", 200, 360, 10, 280, " dpi");
         toggle(box, st, "Передавать звук на B", "sound");
+        toggle(box, st, "Складывание по датчикам (на A и B)", "fold");
         head(box, st, "Панель кнопок (на этом телефоне)");
         slider(box, st, "Прятать через", "hide", 0, 15, 1, 4, " с (0 = никогда)");
         slider(box, st, "Видимость", "alpha", 20, 100, 10, 70, "%");
@@ -260,7 +261,7 @@ public class Main extends Activity {
         toggle(box, st, "Громкость и яркость как на A", "sync");
         add(box, big(st, "Сбросить всё", R.drawable.ic_close, () -> {
             var e = getPreferences(0).edit();
-            for (String key : new String[]{"fps", "scale", "mbps", "dpi", "sound", "hide", "alpha", "sync", "stacked"}) e.remove(key);
+            for (String key : new String[]{"fps", "scale", "mbps", "dpi", "sound", "hide", "alpha", "sync", "fold", "stacked"}) e.remove(key);
             e.apply();
             options(0);
         }));
@@ -698,6 +699,7 @@ public class Main extends Activity {
         buttons.setTranslationY(side);
         buttons.animate().translationY(0).setStartDelay(300).setDuration(350);
         setContentView(root);
+        if (!external && !test && opt("fold", 1) == 1) hinge = new Hinge(this, this::write);
         screen.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder h) {
                 alive = true;
@@ -814,6 +816,12 @@ public class Main extends Activity {
     }
 
     private SurfaceView screenView;
+    private Hinge hinge;
+
+    @Override protected void onDestroy() {
+        if (hinge != null) hinge.stop();
+        super.onDestroy();
+    }
 
     /** C: вписываем весь стол без искажений. */
     private void fit() {
