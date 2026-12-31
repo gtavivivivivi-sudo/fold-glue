@@ -378,7 +378,7 @@ public class Main extends Activity {
                         String text = line.substring(4);
                         runOnUiThread(() -> {
                             toast(text);
-                            var tone = new android.media.ToneGenerator(AudioManager.STREAM_NOTIFICATION, 100);
+                            var tone = new android.media.ToneGenerator(AudioManager.STREAM_MUSIC, 100);
                             tone.startTone(text.startsWith("Сложи") ? android.media.ToneGenerator.TONE_PROP_BEEP2
                                     : android.media.ToneGenerator.TONE_PROP_BEEP, 200);
                             host_.postDelayed(tone::release, 500);
