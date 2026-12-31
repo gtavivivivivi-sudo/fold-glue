@@ -139,6 +139,7 @@ public class Main extends Activity {
         LinearLayout box = page(st, "FoldGlue");
         add(box, big(st, "Телефон A (левый)", R.drawable.ic_left, () -> pageA()));
         add(box, big(st, "Телефон B (правый)", R.drawable.ic_right, () -> pageB()));
+        add(box, big(st, "Настройки", R.drawable.ic_settings, () -> options(1)));
         // один тап открывает дизайн, три быстрых открывают тест-режим
         Runnable open = () -> { taps = 0; if (onStart) settings(1); };
         add(box, big(st, "Дизайн", R.drawable.ic_settings, () -> {
@@ -193,22 +194,68 @@ public class Main extends Activity {
         info.setText("Код для B: " + pin);
         info.setTextSize(20);
         add(box, info);
-        add(box, choice(st, "FPS", "fps", 60, 45, 30));
-        add(box, choice(st, "Качество, %", "scale", 100, 75, 50));
         add(box, big(st, "Запустить", R.drawable.ic_left, this::startServer));
         show(box, st, 1);
     }
 
-    /** Кнопка, по нажатию перебирающая значения по кругу. */
-    private Button choice(Style st, String name, String key, int... values) {
-        Button[] b = new Button[1];
-        b[0] = big(st, name + ": " + getPreferences(0).getInt(key, values[0]), R.drawable.ic_settings, () -> {
-            int now = getPreferences(0).getInt(key, values[0]), next = values[0];
-            for (int i = 0; i < values.length - 1; i++) if (values[i] == now) next = values[i + 1];
-            getPreferences(0).edit().putInt(key, next).apply();
-            b[0].setText(name + ": " + next);
+    private int opt(String key, int fallback) { return getPreferences(0).getInt(key, fallback); }
+
+    private void slider(LinearLayout box, Style st, String name, String key, int min, int max, int step, int fallback, String unit) {
+        TextView label = new TextView(st.c);
+        SeekBar bar = new SeekBar(st.c);
+        bar.setMax((max - min) / step);
+        bar.setProgress((opt(key, fallback) - min) / step);
+        label.setText(name + ": " + opt(key, fallback) + unit);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int progress, boolean user) {
+                int value = min + progress * step;
+                label.setText(name + ": " + value + unit);
+                if (user) getPreferences(0).edit().putInt(key, value).apply();
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) { }
+            @Override public void onStopTrackingTouch(SeekBar b) { }
         });
-        return b[0];
+        add(box, label);
+        add(box, bar);
+    }
+
+    private void toggle(LinearLayout box, Style st, String name, String key) {
+        CompoundButton t = st.toggle();
+        t.setText(name);
+        t.setChecked(opt(key, 1) == 1);
+        t.setOnCheckedChangeListener((v, on) -> getPreferences(0).edit().putInt(key, on ? 1 : 0).apply());
+        add(box, t);
+    }
+
+    private void head(LinearLayout box, Style st, String text) {
+        TextView t = new TextView(st.c);
+        t.setText(text);
+        t.setTextSize(20);
+        add(box, t);
+    }
+
+    private void options(int dir) {
+        onStart = false;
+        Style st = new Style(this);
+        LinearLayout box = page(st, "Настройки");
+        head(box, st, "Экран (на телефоне A, со следующего запуска)");
+        slider(box, st, "FPS", "fps", 15, 60, 5, 60, "");
+        slider(box, st, "Качество картинки", "scale", 50, 100, 5, 100, "%");
+        slider(box, st, "Битрейт на половину", "mbps", 2, 12, 1, 6, " Мбит/с");
+        slider(box, st, "Плотность (меньше = мельче)", "dpi", 200, 360, 10, 280, " dpi");
+        toggle(box, st, "Передавать звук на B", "sound");
+        head(box, st, "Панель кнопок (на этом телефоне)");
+        slider(box, st, "Прятать через", "hide", 0, 15, 1, 4, " с (0 = никогда)");
+        slider(box, st, "Видимость", "alpha", 20, 100, 10, 70, "%");
+        head(box, st, "На телефоне B");
+        toggle(box, st, "Громкость и яркость как на A", "sync");
+        add(box, big(st, "Сбросить всё", R.drawable.ic_close, () -> {
+            var e = getPreferences(0).edit();
+            for (String key : new String[]{"fps", "scale", "mbps", "dpi", "sound", "hide", "alpha", "sync"}) e.remove(key);
+            e.apply();
+            options(0);
+        }));
+        show(box, st, dir);
     }
 
     private void pageB() {
@@ -297,7 +344,8 @@ public class Main extends Activity {
             var m = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
             m.setAccessible(true);
             String script = "pkill -x foldglue_srv; sleep 0.3; CLASSPATH='" + getPackageCodePath()
-                    + "' exec app_process /system/bin --nice-name=foldglue_srv com.darker.foldglue.FoldService " + pin + " " + getPreferences(0).getInt("fps", 60) + " " + getPreferences(0).getInt("scale", 100) + " 2>&1";
+                    + "' exec app_process /system/bin --nice-name=foldglue_srv com.darker.foldglue.FoldService " + pin + " " + opt("fps", 60) + " " + opt("scale", 100) + " " + opt("mbps", 6) + " " + opt("dpi", 280)
+                    + " " + opt("sound", 1) + " 2>&1";
             p = (java.lang.Process) m.invoke(null, new String[]{"sh", "-c", script}, null, null);
         } catch (Exception e) { report(e.toString()); return; }
         server = p;
@@ -395,6 +443,7 @@ public class Main extends Activity {
                         track.write(pcm, 0, pcm.length);
                     } else {
                         float light = in.readFloat(), now = in.readFloat();
+                        if (opt("sync", 1) == 0) continue;
                         if (now != volume) {
                             volume = now;
                             audio.setStreamVolume(AudioManager.STREAM_MUSIC,
@@ -580,10 +629,11 @@ public class Main extends Activity {
             color.recycle();
             btn.setScaleType(ImageView.ScaleType.FIT_CENTER);
             btn.setPadding(side / 5, side / 5, side / 5, side / 5);
-            btn.setAlpha(0.7f);
+            btn.setAlpha(opt("alpha", 70) / 100f);
             btn.setOnClickListener(v -> {
                 v.animate().scaleX(0.8f).scaleY(0.8f).setDuration(70)
                         .withEndAction(() -> v.animate().scaleX(1).scaleY(1).setDuration(110));
+                autoHide(buttons);
                 if (n == 0) fold(buttons);
                 else if (n == 7) recreate();
                 else write(new byte[]{1, (byte) (n - 1)});
@@ -605,6 +655,7 @@ public class Main extends Activity {
             });
             buttons.addView(swap, new LinearLayout.LayoutParams(side, side));
         }
+        autoHide(buttons);
         root.addView(buttons, new FrameLayout.LayoutParams(-2, -2,
                 Gravity.BOTTOM | (right ? Gravity.RIGHT : Gravity.LEFT)));
         buttons.setTranslationY(side);
@@ -631,6 +682,18 @@ public class Main extends Activity {
         android.transition.TransitionManager.beginDelayedTransition((ViewGroup) panel.getParent());
         for (int i = 1; i < panel.getChildCount(); i++) panel.getChildAt(i).setVisibility(hide ? View.GONE : View.VISIBLE);
         panel.getChildAt(0).animate().rotation(hide ? 180 : 0);
+    }
+
+    private Runnable hider;
+
+    private void autoHide(LinearLayout panel) {
+        if (hider != null) getWindow().getDecorView().removeCallbacks(hider);
+        int seconds = opt("hide", 4);
+        if (seconds == 0) return;
+        hider = () -> {
+            if (panel.isAttachedToWindow() && panel.getChildAt(1).getVisibility() == View.VISIBLE) fold(panel);
+        };
+        getWindow().getDecorView().postDelayed(hider, seconds * 1000L);
     }
 
     private void receive(Surface surface) {

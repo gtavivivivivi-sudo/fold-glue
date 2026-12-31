@@ -56,7 +56,8 @@ public class FoldService {
             current.setAccessible(true);
             current.set(null, thread);
             Context system = (Context) type.getMethod("getSystemContext").invoke(thread);
-            new FoldService(system).start(Integer.parseInt(args[0]), Integer.parseInt(args[1]), Integer.parseInt(args[2]));
+            new FoldService(system).start(Integer.parseInt(args[0]), Integer.parseInt(args[1]), Integer.parseInt(args[2]),
+                    Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5].equals("1"));
             System.out.println("READY");
             Looper.loop();
         } catch (Throwable e) {
@@ -65,18 +66,21 @@ public class FoldService {
         }
     }
 
-    public synchronized void start(int pin, int fps, int percent) throws Exception {
+    private boolean withSound;
+
+    public synchronized void start(int pin, int fps, int percent, int mbps, int dpi, boolean sound) throws Exception {
+        withSound = sound;
         if (started) return;
             // меньше качество = меньше пикселей в потоке, размер интерфейса не меняется
             int w = W / 2 * percent / 100 / 16 * 16, h = H * percent / 100 / 16 * 16;
-            for (Half half : halves) half.create(w, h, fps, 6_000_000 / 100 * percent / 60 * fps);
+            for (Half half : halves) half.create(w, h, fps, mbps * 1_000_000);
             Splitter splitter = new Splitter(halves[0].surface, halves[1].surface, w, h, fps);
             var ctor = DisplayManager.class.getDeclaredConstructor(Context.class);
             ctor.setAccessible(true);
             // public, own content, touch, decorations (там и стартует лаунчер), trusted,
             // своя группа, всегда разблокирован, свой фокус
             int flags = 1 | 8 | 64 | 256 | 512 | 1024 | 2048 | 4096 | 1 << 14;
-            display = ctor.newInstance(context).createVirtualDisplay("fold", W, H, 280, splitter.input, flags);
+            display = ctor.newInstance(context).createVirtualDisplay("fold", W, H, dpi, splitter.input, flags);
             ServerSocket server = new ServerSocket(PORT);
             for (Half each : halves) new Thread(each::pump).start();
             new Thread(() -> {
@@ -224,7 +228,7 @@ public class FoldService {
             out.writeBoolean(ok);
             if (!ok) return;
             s.setSendBufferSize(32 * 1024);
-            try { sound = new Sound(context); }
+            try { if (withSound) sound = new Sound(context); }
             catch (Exception e) { e.printStackTrace(System.out); }
             new Thread(() -> {
                 while (!s.isClosed()) {
