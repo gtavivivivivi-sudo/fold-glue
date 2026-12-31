@@ -204,7 +204,7 @@ public class FoldService {
             writer.start();
             half.keyFrame();
             while (true) {
-                if (in.readByte() == 0) touch(in); else command(in.readByte());
+                if (in.readByte() == 0) touch(in, half == halves[1] ? 1 : 0); else command(in.readByte());
             }
         } catch (Exception ignored) {
         } finally {
@@ -257,7 +257,15 @@ public class FoldService {
         }
     }
 
-    private void touch(DataInputStream in) throws Exception {
+    // жест через шов: отпускание у стыка ждёт, не продолжится ли палец на соседнем телефоне
+    private static final int EDGE = 90, REACH = 200, WAIT_MS = 350;
+    private final float[] startX = new float[2];
+    private Handler main;
+    private Runnable release;
+    private int releasedHalf, releasedId, carriedHalf = -1, carriedId;
+    private float releasedY;
+
+    private void touch(DataInputStream in, int half) throws Exception {
         int action = in.readByte(), index = in.readByte(), n = in.readByte();
         var props = new MotionEvent.PointerProperties[n];
         var coords = new MotionEvent.PointerCoords[n];
@@ -271,8 +279,57 @@ public class FoldService {
             coords[i].pressure = 1;
             coords[i].size = 1;
         }
+        bridge(half, action, index, props, coords);
+    }
+
+    private synchronized void bridge(int half, int action, int index, MotionEvent.PointerProperties[] props,
+            MotionEvent.PointerCoords[] coords) throws Exception {
+        if (main == null) main = new Handler(Looper.getMainLooper());
         long now = SystemClock.uptimeMillis();
-        if (action == MotionEvent.ACTION_DOWN) downTime = now;
+        float x = coords[0].x, y = coords[0].y;
+        boolean single = props.length == 1, atSeam = Math.abs(x - W / 2) < EDGE;
+        if (action == MotionEvent.ACTION_DOWN) {
+            startX[half] = x;
+            if (release != null) {
+                main.removeCallbacks(release);
+                if (single && half != releasedHalf && atSeam && Math.abs(y - releasedY) < REACH) {
+                    release = null; // тот же палец перешёл на соседний экран
+                    carriedHalf = half;
+                    carriedId = releasedId;
+                    props[0].id = carriedId;
+                    inject(MotionEvent.ACTION_MOVE, 0, now, props, coords);
+                    return;
+                }
+                release.run();
+            }
+            downTime = now;
+            carriedHalf = -1;
+        }
+        if (half == carriedHalf && single) props[0].id = carriedId;
+        // задерживаем только свайп в сторону шва, обычные тапы идут сразу
+        if (action == MotionEvent.ACTION_UP && single && atSeam && Math.abs(x - startX[half]) > 60) {
+            releasedHalf = half;
+            releasedId = props[0].id;
+            releasedY = y;
+            release = new Runnable() {
+                @Override public void run() {
+                    synchronized (FoldService.this) {
+                        if (release != this) return;
+                        release = null;
+                        try { inject(MotionEvent.ACTION_UP, 0, now, props, coords); }
+                        catch (Exception e) { e.printStackTrace(System.out); }
+                    }
+                }
+            };
+            main.postDelayed(release, WAIT_MS);
+            return;
+        }
+        inject(action, index, now, props, coords);
+    }
+
+    private void inject(int action, int index, long now, MotionEvent.PointerProperties[] props,
+            MotionEvent.PointerCoords[] coords) throws Exception {
+        int n = props.length;
         MotionEvent e = MotionEvent.obtain(downTime, now, action | index << 8, n, props, coords,
                 0, 0, 1, 1, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
         MotionEvent.class.getMethod("setDisplayId", int.class).invoke(e, display.getDisplay().getDisplayId());

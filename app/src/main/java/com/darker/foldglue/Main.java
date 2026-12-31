@@ -73,7 +73,7 @@ public class Main extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (alive) recreate();
+        if (alive) write(new byte[]{1, 0});
         else if (!onStart) startPage(-1);
         else super.onBackPressed();
     }
@@ -611,6 +611,8 @@ public class Main extends Activity {
         SurfaceView screen = new SurfaceView(this);
         var size = getWindowManager().getMaximumWindowMetrics().getBounds();
         root.addView(screen, new FrameLayout.LayoutParams(-1, -1));
+        screen.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
+                v.setSystemGestureExclusionRects(java.util.List.of(new android.graphics.Rect(0, 0, r - l, b - t))));
         screen.setOnTouchListener((v, e) -> { send(e, v.getWidth(), v.getHeight()); return true; });
         placeholder = makePlaceholder(new Style(this), size.width());
         root.addView(placeholder, new FrameLayout.LayoutParams(-1, -1));
