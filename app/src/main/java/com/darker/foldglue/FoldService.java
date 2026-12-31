@@ -13,6 +13,7 @@ import java.util.concurrent.*;
 /** Отдельный процесс app_process (uid shell): виртуальный экран, кодер, сервер, ввод. */
 public class FoldService {
     static int W = 1440, H = 1600; // ноутбук: 3200x720, A получает половину 1600x720
+    static boolean FULL; // ноутбук: A получает весь экран целиком
     static boolean STACKED; // телефоны горизонтально, один над другим
     static final int PORT = 7345, FIND_PORT = 7346, SIDE_PORT = 7347, MAGIC = 0x464F4C44;
     private final java.util.concurrent.atomic.AtomicInteger peers = new java.util.concurrent.atomic.AtomicInteger();
@@ -47,6 +48,14 @@ public class FoldService {
     }
 
     /** О состоянии сообщаем приложению строками в stdout. */
+    /** 0 книжка, 1 стопка, 2 ноутбук горизонтально, 3 ноутбук вертикально. */
+    static void setMode(int mode) {
+        STACKED = mode == 1;
+        FULL = mode >= 2;
+        W = mode == 2 ? 3200 : mode == 1 ? 1600 : 1440;
+        H = mode == 2 ? 720 : mode == 1 ? 1440 : 1600;
+    }
+
     public static void main(String[] args) {
         try {
             Looper.prepareMainLooper();
@@ -58,8 +67,7 @@ public class FoldService {
             current.setAccessible(true);
             current.set(null, thread);
             Context system = (Context) type.getMethod("getSystemContext").invoke(thread);
-            if (args[6].equals("1")) { W = 3200; H = 720; }
-            else if (args[7].equals("1")) { STACKED = true; W = 1600; H = 1440; }
+            setMode(args[6].equals("1") ? 2 : 0);
             new FoldService(system).start(Integer.parseInt(args[0]), Integer.parseInt(args[1]), Integer.parseInt(args[2]),
                     Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5].equals("1"));
             System.out.println("READY");
@@ -71,22 +79,48 @@ public class FoldService {
     }
 
     private boolean withSound;
+    private int fps, percent, mbps, dpi;
+    private Splitter splitter;
+    private final Set<Socket> viewers = ConcurrentHashMap.newKeySet();
+
+    private void build() throws Exception {
+        // меньше качество = меньше пикселей в потоке, размер интерфейса не меняется
+        int w = (STACKED ? W : W / 2) * percent / 100 / 16 * 16, h = (STACKED ? H / 2 : H) * percent / 100 / 16 * 16;
+        for (int i = 0; i < 2; i++) {
+            halves[i] = new Half();
+            halves[i].create(w, h, fps, mbps * 1_000_000);
+        }
+        splitter = new Splitter(halves[0].surface, halves[1].surface, w, h, fps, FULL ? 1 : 2);
+        for (Half each : halves) new Thread(each::pump).start();
+    }
+
+    /** A повернули: новый размер экрана, новые кодеры; зрители переподключаются сами. */
+    private synchronized void relayout(int mode) throws Exception {
+        if (STACKED == (mode == 1) && FULL == (mode >= 2) && H == (mode == 2 ? 720 : mode == 1 ? 1440 : 1600)) return;
+        splitter.close();
+        for (Half each : halves) each.done = true;
+        setMode(mode);
+        build();
+        display.setSurface(splitter.input);
+        display.resize(FULL ? W / 2 : W, H, dpi);
+        for (Socket viewer : viewers) viewer.close();
+    }
 
     public synchronized void start(int pin, int fps, int percent, int mbps, int dpi, boolean sound) throws Exception {
         withSound = sound;
         if (started) return;
-            // меньше качество = меньше пикселей в потоке, размер интерфейса не меняется
-            int w = (STACKED ? W : W / 2) * percent / 100 / 16 * 16, h = (STACKED ? H / 2 : H) * percent / 100 / 16 * 16;
-            for (Half half : halves) half.create(w, h, fps, mbps * 1_000_000);
-            Splitter splitter = new Splitter(halves[0].surface, halves[1].surface, w, h, fps, W == 3200 ? 1 : 2);
+            this.fps = fps;
+            this.percent = percent;
+            this.mbps = mbps;
+            this.dpi = dpi;
+            build();
             var ctor = DisplayManager.class.getDeclaredConstructor(Context.class);
             ctor.setAccessible(true);
             // public, own content, touch, decorations (там и стартует лаунчер), trusted,
             // своя группа, всегда разблокирован, свой фокус
             int flags = 1 | 8 | 64 | 256 | 512 | 1024 | 2048 | 4096 | 1 << 14;
-            display = ctor.newInstance(context).createVirtualDisplay("fold", W == 3200 ? W / 2 : W, H, dpi, splitter.input, flags);
+            display = ctor.newInstance(context).createVirtualDisplay("fold", FULL ? W / 2 : W, H, dpi, splitter.input, flags);
             ServerSocket server = new ServerSocket(PORT);
-            for (Half each : halves) new Thread(each::pump).start();
             new Thread(() -> {
                 while (true) {
                     try { Socket s = server.accept(); new Thread(() -> serve(s, pin)).start(); }
@@ -125,6 +159,7 @@ public class FoldService {
         // кто отстал: пропускаем им кадры до ближайшего ключевого
         final Set<BlockingQueue<byte[]>> stale = ConcurrentHashMap.newKeySet();
         volatile byte[] config;
+        volatile boolean done;
         MediaCodec encoder;
         Surface surface;
 
@@ -149,8 +184,8 @@ public class FoldService {
 
         void pump() {
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-            while (true) {
-                int i = encoder.dequeueOutputBuffer(info, -1);
+            while (!done) {
+                int i = encoder.dequeueOutputBuffer(info, 100_000);
                 if (i < 0) continue;
                 byte[] data = new byte[info.size];
                 var buf = encoder.getOutputBuffer(i);
@@ -165,6 +200,9 @@ public class FoldService {
                     if (!q.offer(data)) { q.clear(); stale.add(q); keyFrame(); }
                 }
             }
+            encoder.stop();
+            encoder.release();
+            surface.release();
         }
     }
 
@@ -190,10 +228,11 @@ public class FoldService {
                 remote = true;
                 peers.incrementAndGet();
                 System.out.println("PEER");
-                while (true) input(in, 0);
+                while (true) input(in, -1);
             }
             half = halves[which == 1 ? 1 : 0];
-            out.writeInt(W == 3200 ? 2 : STACKED ? 1 : 0); // раскладка: книжка, стопка, ноутбук
+            out.writeInt(STACKED ? 1 : !FULL ? 0 : H == 720 ? 2 : 3);
+            viewers.add(s);
             for (int i = 0; half.config == null && i < 60; i++) SystemClock.sleep(50);
             byte[] config = half.config;
             if (config == null) return;
@@ -220,6 +259,7 @@ public class FoldService {
             }
         } catch (Exception ignored) {
         } finally {
+            viewers.remove(s);
             if (half != null) { half.clients.remove(q); half.stale.remove(q); }
             if (remote) peers.decrementAndGet();
             if (writer != null) writer.interrupt();
@@ -296,10 +336,19 @@ public class FoldService {
 
     private synchronized void bridge(int half, int action, int index, MotionEvent.PointerProperties[] props,
             MotionEvent.PointerCoords[] coords) throws Exception {
+        if (half < 0) { // тачпад B шлёт в координатах 1600x720, экран мог повернуться
+            for (var c : coords) {
+                c.x *= (FULL ? W / 2 : W) / 1600f;
+                c.y *= H / 720f;
+            }
+            if (action == MotionEvent.ACTION_DOWN) downTime = SystemClock.uptimeMillis();
+            inject(action, index, SystemClock.uptimeMillis(), props, coords);
+            return;
+        }
         if (main == null) main = new Handler(Looper.getMainLooper());
         long now = SystemClock.uptimeMillis();
         float x = coords[0].x, y = coords[0].y;
-        boolean single = props.length == 1, atSeam = W < 3200 && Math.abs(STACKED ? y - H / 2 : x - W / 2) < EDGE;
+        boolean single = props.length == 1, atSeam = !FULL && Math.abs(STACKED ? y - H / 2 : x - W / 2) < EDGE;
         float along = STACKED ? y : x, across = STACKED ? x : y;
         if (action == MotionEvent.ACTION_DOWN) {
             startX[half] = along;
@@ -383,6 +432,7 @@ public class FoldService {
 
     /** 3 = закрыть верхнее приложение, остальное клавиши. */
     private void command(int cmd) throws Exception {
+        if (cmd >= 10) { relayout(cmd - 10); return; }
         String id = String.valueOf(display.getDisplay().getDisplayId());
         if (cmd != 3) { // 0 назад, 1 домой, 2 недавние, 4 тише, 5 громче
             String[] keys = {"4", "3", "187", "", "25", "24"};

@@ -19,6 +19,7 @@ class Splitter {
     private SurfaceTexture texture;
     Surface input;
     private final int width, height, interval;
+    private Handler loop;
 
     private final int span;
 
@@ -30,6 +31,7 @@ class Splitter {
         HandlerThread thread = new HandlerThread("gl");
         thread.start();
         Handler handler = new Handler(thread.getLooper());
+        loop = handler;
         var task = new FutureTask<Void>(() -> { init(left, right, handler); return null; });
         handler.post(task);
         task.get(5, TimeUnit.SECONDS);
@@ -90,6 +92,19 @@ class Splitter {
                 handler.postDelayed(this, 500);
             }
         });
+    }
+
+    void close() throws Exception {
+        var task = new FutureTask<Void>(() -> {
+            texture.release();
+            input.release();
+            EGL14.eglMakeCurrent(egl, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
+            for (EGLSurface target : targets) EGL14.eglDestroySurface(egl, target);
+            EGL14.eglDestroyContext(egl, context);
+            loop.getLooper().quit();
+        }, null);
+        loop.post(task);
+        task.get(3, TimeUnit.SECONDS);
     }
 
     private static void attach(int program, int type, String source) {

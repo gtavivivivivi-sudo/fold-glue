@@ -30,7 +30,7 @@ public class Main extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
+        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
         // заставка растворяется, слегка увеличиваясь
         getSplashScreen().setOnExitAnimationListener(splash -> splash.animate().alpha(0).scaleX(1.15f).scaleY(1.15f)
                 .setStartDelay(150).setDuration(300).withEndAction(splash::remove));
@@ -253,11 +253,6 @@ public class Main extends Activity {
         slider(box, st, "Битрейт на половину", "mbps", 2, 12, 1, 6, " Мбит/с");
         slider(box, st, "Плотность (меньше = мельче)", "dpi", 200, 360, 10, 280, " dpi");
         toggle(box, st, "Передавать звук на B", "sound");
-        CompoundButton stacked = st.toggle();
-        stacked.setText("Горизонтально: A сверху, B снизу");
-        stacked.setChecked(opt("stacked", 0) == 1);
-        stacked.setOnCheckedChangeListener((v, on) -> getPreferences(0).edit().putInt("stacked", on ? 1 : 0).apply());
-        add(box, stacked);
         head(box, st, "Панель кнопок (на этом телефоне)");
         slider(box, st, "Прятать через", "hide", 0, 15, 1, 4, " с (0 = никогда)");
         slider(box, st, "Видимость", "alpha", 20, 100, 10, 70, "%");
@@ -364,7 +359,7 @@ public class Main extends Activity {
             m.setAccessible(true);
             String script = "pkill -x foldglue_srv; sleep 0.3; CLASSPATH='" + getPackageCodePath()
                     + "' exec app_process /system/bin --nice-name=foldglue_srv com.darker.foldglue.FoldService " + pin + " " + opt("fps", 60) + " " + opt("scale", 100) + " " + opt("mbps", 6) + " " + opt("dpi", 280)
-                    + " " + opt("sound", 1) + " " + (test ? 0 : opt("laptop", 0)) + " " + opt("stacked", 0) + " 2>&1";
+                    + " " + opt("sound", 1) + " " + (test ? 0 : opt("laptop", 0)) + " " + 0 + " 2>&1";
             p = (java.lang.Process) m.invoke(null, new String[]{"sh", "-c", script}, null, null);
         } catch (Exception e) { report(e.toString()); return; }
         server = p;
@@ -614,6 +609,8 @@ public class Main extends Activity {
 
     private void view(String address, boolean isRight, Socket ready) {
         if (alive) return;
+        primary = address.equals("127.0.0.1");
+        if (primary) setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
         host = address;
         right = isRight;
         first = ready;
@@ -738,6 +735,7 @@ public class Main extends Activity {
         FoldService.W = 3200;
         FoldService.H = 720;
         right = false;
+        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         Style st = new Style(this);
         LinearLayout root = new LinearLayout(st.c);
@@ -777,6 +775,21 @@ public class Main extends Activity {
         setContentView(root);
     }
 
+    private boolean primary; // это телефон A: его поворот задаёт раскладку
+
+    private int wantedMode(int current) {
+        boolean wide = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        boolean laptop = current >= 2;
+        return laptop ? (wide ? 2 : 3) : (wide ? 1 : 0);
+    }
+
+    private int mode;
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        if (alive && primary && wantedMode(mode) != mode) write(new byte[]{1, (byte) (10 + wantedMode(mode))});
+    }
+
     private void receive(Surface surface) {
         while (alive && surface.isValid()) {
             MediaCodec decoder = null;
@@ -790,13 +803,14 @@ public class Main extends Activity {
                 hello.writeInt(right ? 1 : 0);
                 out = hello;
                 DataInputStream in = new DataInputStream(s.getInputStream());
-                int mode = in.readInt();
+                mode = in.readInt();
                 FoldService.STACKED = mode == 1;
                 FoldService.W = mode == 2 ? 3200 : mode == 1 ? 1600 : 1440;
                 FoldService.H = mode == 2 ? 720 : mode == 1 ? 1440 : 1600;
-                runOnUiThread(() -> setRequestedOrientation(mode == 0
-                        ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                if (!primary) runOnUiThread(() -> setRequestedOrientation(mode == 0 || mode == 3
+                        ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                         : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE));
+                else if (wantedMode(mode) != mode) write(new byte[]{1, (byte) (10 + wantedMode(mode))});
                 int vw = FoldService.STACKED ? FoldService.W : FoldService.W / 2;
                 int vh = FoldService.STACKED ? FoldService.H / 2 : FoldService.H;
                 MediaFormat f = MediaFormat.createVideoFormat("video/avc", vw, vh);
