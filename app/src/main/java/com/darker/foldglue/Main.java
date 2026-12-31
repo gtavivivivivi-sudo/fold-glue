@@ -630,6 +630,7 @@ public class Main extends Activity {
         bars.hide(WindowInsets.Type.systemBars());
         bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
 
+        if (primary) getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
         FrameLayout root = new FrameLayout(this);
         SurfaceView screen = new SurfaceView(this);
         screenView = screen;
@@ -647,7 +648,7 @@ public class Main extends Activity {
         LinearLayout buttons = new LinearLayout(st.c);
         int[] icons = {R.drawable.ic_hide, R.drawable.ic_back, R.drawable.ic_home, R.drawable.ic_recent,
                 R.drawable.ic_close, R.drawable.ic_vol_down, R.drawable.ic_vol_up, R.drawable.ic_exit};
-        int side = Math.min((int) (48 * getResources().getDisplayMetrics().density), size.width() / (icons.length + 1));
+        int side = Math.min((int) (48 * getResources().getDisplayMetrics().density), size.width() / (icons.length + 3));
         for (int i = 0; i < icons.length; i++) {
             final int n = i;
             ImageButton btn = new ImageButton(st.c);
@@ -682,6 +683,14 @@ public class Main extends Activity {
                 try { if (socket != null) socket.close(); } catch (IOException ignored) { }
             });
             buttons.addView(swap, new LinearLayout.LayoutParams(side, side));
+        }
+        if (external) { // сложить: приложение на C; разложить: обратно на большой экран
+            for (int cmd : new int[]{6, 7}) {
+                Button move = st.button();
+                move.setText(cmd == 6 ? "Сюда" : "Туда");
+                move.setOnClickListener(v -> write(new byte[]{1, (byte) cmd}));
+                buttons.addView(move, new LinearLayout.LayoutParams(-2, side));
+            }
         }
         autoHide(buttons);
         root.addView(buttons, new FrameLayout.LayoutParams(-2, -2,
@@ -799,6 +808,8 @@ public class Main extends Activity {
 
     @Override public void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
+        // C повернули: переподключаемся с новым размером
+        if (alive && external) try { if (socket != null) socket.close(); } catch (IOException ignored) { }
         if (alive && primary && wantedMode(mode) != mode) write(new byte[]{1, (byte) (10 + wantedMode(mode))});
     }
 
@@ -824,7 +835,15 @@ public class Main extends Activity {
                 status("Связь есть, жду настройки видео");
                 socket = s;
                 var hello = new DataOutputStream(s.getOutputStream());
-                hello.writeInt(external ? 3 : right ? 1 : 0);
+                hello.writeInt(external ? 4 : right ? 1 : 0);
+                if (external) { // родной размер этого экрана
+                    var bounds = getWindowManager().getMaximumWindowMetrics().getBounds();
+                    deskW = bounds.width() / 16 * 16;
+                    deskH = bounds.height() / 16 * 16;
+                    hello.writeInt(deskW);
+                    hello.writeInt(deskH);
+                    hello.writeInt(getResources().getDisplayMetrics().densityDpi);
+                }
                 out = hello;
                 DataInputStream in = new DataInputStream(s.getInputStream());
                 mode = in.readInt();
@@ -839,10 +858,8 @@ public class Main extends Activity {
                 int vw = FoldService.STACKED ? FoldService.W : FoldService.W / 2;
                 int vh = FoldService.STACKED ? FoldService.H / 2 : FoldService.H;
                 if (external) {
-                    deskW = mode >= 2 ? FoldService.W / 2 : FoldService.W;
-                    deskH = FoldService.H;
-                    vw = deskW / 2;
-                    vh = deskH / 2;
+                    vw = deskW;
+                    vh = deskH;
                     runOnUiThread(this::fit);
                 }
                 MediaFormat f = MediaFormat.createVideoFormat("video/avc", vw, vh);

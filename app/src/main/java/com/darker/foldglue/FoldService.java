@@ -211,6 +211,61 @@ public class FoldService {
         }
     }
 
+    // куда идут касания и кнопки этого подключения (по умолчанию главный стол)
+    private final ThreadLocal<Integer> target = new ThreadLocal<>();
+
+    private int displayId() {
+        return target.get() != null ? target.get() : display.getDisplay().getDisplayId();
+    }
+
+    /** Внешний экран C: свой дисплей в родном разрешении, как обложка у раскладушки. */
+    private void cover(Socket s, DataInputStream in, DataOutputStream out) throws Exception {
+        int width = in.readInt() / 16 * 16, height = in.readInt() / 16 * 16, density = in.readInt();
+        s.setSoTimeout(0);
+        Half half = new Half();
+        half.create(width, height, fps, mbps * 1_000_000);
+        var ctor = DisplayManager.class.getDeclaredConstructor(Context.class);
+        ctor.setAccessible(true);
+        // без DESTROY_CONTENT: при отключении C приложения не закрываются
+        int flags = 1 | 8 | 64 | 512 | 1024 | 2048 | 4096 | 1 << 14;
+        VirtualDisplay own = ctor.newInstance(context).createVirtualDisplay("cover", width, height, density, half.surface, flags);
+        BlockingQueue<byte[]> q = new LinkedBlockingQueue<>(6);
+        half.clients.add(q);
+        new Thread(half::pump).start();
+        try {
+            target.set(own.getDisplay().getDisplayId());
+            for (int i = 0; half.config == null && i < 60; i++) SystemClock.sleep(50);
+            byte[] config = half.config;
+            if (config == null) return;
+            out.writeInt(0);
+            out.writeInt(config.length);
+            out.write(config);
+            new Thread(() -> {
+                try {
+                    while (!half.done) {
+                        byte[] d = q.poll(200, TimeUnit.MILLISECONDS);
+                        if (d == null) continue;
+                        out.writeInt(d.length);
+                        out.write(d);
+                    }
+                } catch (Exception ignored) { }
+            }).start();
+            half.keyFrame();
+            while (true) input(in, -2);
+        } finally {
+            half.done = true;
+            own.release();
+        }
+    }
+
+    /** Номер верхнего приложения на дисплее или null. */
+    private String topTask(int id) throws Exception {
+        for (String task : run("am", "stack", "list").split("RootTask id="))
+            if (task.matches("(?s)\\d+ [^\\n]*displayId=" + id + "\\b.*") && !task.contains("mActivityType=home"))
+                return task.substring(0, task.indexOf(' '));
+        return null;
+    }
+
     private void serve(Socket s, int pin) {
         BlockingQueue<byte[]> q = new LinkedBlockingQueue<>(6);
         Thread writer = null;
@@ -228,6 +283,7 @@ public class FoldService {
             out.writeBoolean(ok);
             if (!ok) return;
             int which = in.readInt();
+            if (which == 4) { cover(s, in, out); return; }
             s.setSoTimeout(0);
             if (which == 2) { // только клавиатура и тачпад, без видео
                 remote = true;
@@ -399,7 +455,7 @@ public class FoldService {
         int n = props.length;
         MotionEvent e = MotionEvent.obtain(downTime, now, action | index << 8, n, props, coords,
                 0, 0, 1, 1, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
-        MotionEvent.class.getMethod("setDisplayId", int.class).invoke(e, display.getDisplay().getDisplayId());
+        MotionEvent.class.getMethod("setDisplayId", int.class).invoke(e, displayId());
         Class<?> c = Class.forName("android.hardware.input.InputManagerGlobal");
         c.getMethod("injectInputEvent", InputEvent.class, int.class)
                 .invoke(c.getMethod("getInstance").invoke(null), e, 0);
@@ -429,7 +485,7 @@ public class FoldService {
     }
 
     private void send(KeyEvent e) throws Exception {
-        KeyEvent.class.getMethod("setDisplayId", int.class).invoke(e, display.getDisplay().getDisplayId());
+        KeyEvent.class.getMethod("setDisplayId", int.class).invoke(e, displayId());
         Class<?> c = Class.forName("android.hardware.input.InputManagerGlobal");
         c.getMethod("injectInputEvent", InputEvent.class, int.class)
                 .invoke(c.getMethod("getInstance").invoke(null), e, 0);
@@ -438,7 +494,13 @@ public class FoldService {
     /** 3 = закрыть верхнее приложение, остальное клавиши. */
     private void command(int cmd) throws Exception {
         if (cmd >= 10) { relayout(cmd - 10); return; }
-        String id = String.valueOf(display.getDisplay().getDisplayId());
+        String id = String.valueOf(displayId());
+        if (cmd == 6 || cmd == 7) {
+            int main = display.getDisplay().getDisplayId();
+            String task = topTask(cmd == 6 ? main : displayId());
+            if (task != null) run("am", "display", "move-stack", task, String.valueOf(cmd == 6 ? displayId() : main));
+            return;
+        }
         if (cmd != 3) { // 0 назад, 1 домой, 2 недавние, 4 тише, 5 громче
             String[] keys = {"4", "3", "187", "", "25", "24"};
             run("input", "-d", id, "keyevent", keys[cmd]);
