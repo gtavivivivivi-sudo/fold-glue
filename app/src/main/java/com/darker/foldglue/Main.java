@@ -375,7 +375,9 @@ public class Main extends Activity {
             try (var in = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
                 for (String line; (line = in.readLine()) != null; ) {
                     if (line.startsWith("CAL ")) {
-                        runOnUiThread(() -> calibration(line.charAt(4) - '0', line.substring(6)));
+                        int beep = line.charAt(4) - '0';
+                        String text = line.substring(6);
+                        runOnUiThread(() -> calibration(beep, text));
                     } else if (line.equals("PEER")) peer = true;
                     else if (line.equals("READY")) {
                         ready = true;
