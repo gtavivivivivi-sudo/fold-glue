@@ -12,7 +12,8 @@ import java.util.concurrent.*;
 
 /** Отдельный процесс app_process (uid shell): виртуальный экран, кодер, сервер, ввод. */
 public class FoldService {
-    static final int W = 1440, H = 1600, PORT = 7345, FIND_PORT = 7346, SIDE_PORT = 7347, MAGIC = 0x464F4C44;
+    static int W = 1440, H = 1600; // ноутбук: 3200x720, A получает половину 1600x720
+    static final int PORT = 7345, FIND_PORT = 7346, SIDE_PORT = 7347, MAGIC = 0x464F4C44;
     private final java.util.concurrent.atomic.AtomicInteger peers = new java.util.concurrent.atomic.AtomicInteger();
     private final Context context;
     private final Half[] halves = {new Half(), new Half()};
@@ -56,6 +57,7 @@ public class FoldService {
             current.setAccessible(true);
             current.set(null, thread);
             Context system = (Context) type.getMethod("getSystemContext").invoke(thread);
+            if (args[6].equals("1")) { W = 3200; H = 720; }
             new FoldService(system).start(Integer.parseInt(args[0]), Integer.parseInt(args[1]), Integer.parseInt(args[2]),
                     Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5].equals("1"));
             System.out.println("READY");
@@ -74,13 +76,13 @@ public class FoldService {
             // меньше качество = меньше пикселей в потоке, размер интерфейса не меняется
             int w = W / 2 * percent / 100 / 16 * 16, h = H * percent / 100 / 16 * 16;
             for (Half half : halves) half.create(w, h, fps, mbps * 1_000_000);
-            Splitter splitter = new Splitter(halves[0].surface, halves[1].surface, w, h, fps);
+            Splitter splitter = new Splitter(halves[0].surface, halves[1].surface, w, h, fps, W == 3200 ? 1 : 2);
             var ctor = DisplayManager.class.getDeclaredConstructor(Context.class);
             ctor.setAccessible(true);
             // public, own content, touch, decorations (там и стартует лаунчер), trusted,
             // своя группа, всегда разблокирован, свой фокус
             int flags = 1 | 8 | 64 | 256 | 512 | 1024 | 2048 | 4096 | 1 << 14;
-            display = ctor.newInstance(context).createVirtualDisplay("fold", W, H, dpi, splitter.input, flags);
+            display = ctor.newInstance(context).createVirtualDisplay("fold", W == 3200 ? W / 2 : W, H, dpi, splitter.input, flags);
             ServerSocket server = new ServerSocket(PORT);
             for (Half each : halves) new Thread(each::pump).start();
             new Thread(() -> {
@@ -180,8 +182,15 @@ public class FoldService {
             out.writeInt(MAGIC);
             out.writeBoolean(ok);
             if (!ok) return;
-            half = halves[in.readInt() == 1 ? 1 : 0];
+            int which = in.readInt();
             s.setSoTimeout(0);
+            if (which == 2) { // только клавиатура и тачпад, без видео
+                remote = true;
+                peers.incrementAndGet();
+                System.out.println("PEER");
+                while (true) input(in, 0);
+            }
+            half = halves[which == 1 ? 1 : 0];
             for (int i = 0; half.config == null && i < 60; i++) SystemClock.sleep(50);
             byte[] config = half.config;
             if (config == null) return;
@@ -204,7 +213,7 @@ public class FoldService {
             writer.start();
             half.keyFrame();
             while (true) {
-                if (in.readByte() == 0) touch(in, half == halves[1] ? 1 : 0); else command(in.readByte());
+                input(in, half == halves[1] ? 1 : 0);
             }
         } catch (Exception ignored) {
         } finally {
@@ -287,7 +296,7 @@ public class FoldService {
         if (main == null) main = new Handler(Looper.getMainLooper());
         long now = SystemClock.uptimeMillis();
         float x = coords[0].x, y = coords[0].y;
-        boolean single = props.length == 1, atSeam = Math.abs(x - W / 2) < EDGE;
+        boolean single = props.length == 1, atSeam = W < 3200 && Math.abs(x - W / 2) < EDGE;
         if (action == MotionEvent.ACTION_DOWN) {
             startX[half] = x;
             if (release != null) {
@@ -333,6 +342,36 @@ public class FoldService {
         MotionEvent e = MotionEvent.obtain(downTime, now, action | index << 8, n, props, coords,
                 0, 0, 1, 1, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
         MotionEvent.class.getMethod("setDisplayId", int.class).invoke(e, display.getDisplay().getDisplayId());
+        Class<?> c = Class.forName("android.hardware.input.InputManagerGlobal");
+        c.getMethod("injectInputEvent", InputEvent.class, int.class)
+                .invoke(c.getMethod("getInstance").invoke(null), e, 0);
+    }
+
+    /** 0 касание, 1 команда, 2 текст, 3 клавиша. */
+    private void input(DataInputStream in, int half) throws Exception {
+        int type = in.readByte();
+        if (type == 0) touch(in, half);
+        else if (type == 1) command(in.readByte());
+        else if (type == 3) key(in.readInt());
+        else {
+            String text = in.readUTF();
+            KeyEvent[] events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray());
+            if (events != null) for (KeyEvent e : events) send(new KeyEvent(e));
+            else { // кириллицу клавишами не набрать: через буфер обмена и «вставить»
+                context.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("fold", text));
+                key(KeyEvent.KEYCODE_PASTE);
+            }
+        }
+    }
+
+    private void key(int code) throws Exception {
+        long now = SystemClock.uptimeMillis();
+        for (int action : new int[]{KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP})
+            send(new KeyEvent(now, now, action, code, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD));
+    }
+
+    private void send(KeyEvent e) throws Exception {
+        KeyEvent.class.getMethod("setDisplayId", int.class).invoke(e, display.getDisplay().getDisplayId());
         Class<?> c = Class.forName("android.hardware.input.InputManagerGlobal");
         c.getMethod("injectInputEvent", InputEvent.class, int.class)
                 .invoke(c.getMethod("getInstance").invoke(null), e, 0);

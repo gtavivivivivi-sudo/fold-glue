@@ -20,7 +20,10 @@ class Splitter {
     Surface input;
     private final int width, height, interval;
 
-    Splitter(Surface left, Surface right, int width, int height, int fps) throws Exception {
+    private final int span;
+
+    Splitter(Surface left, Surface right, int width, int height, int fps, int span) throws Exception {
+        this.span = span;
         this.width = width;
         this.height = height;
         interval = 1000 / fps;
@@ -68,7 +71,7 @@ class Splitter {
         GLES20.glTexParameteri(external, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
         GLES20.glTexParameteri(external, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
         texture = new SurfaceTexture(id[0]);
-        texture.setDefaultBufferSize(FoldService.W, FoldService.H);
+        texture.setDefaultBufferSize(FoldService.W / 2 * span, FoldService.H);
         Runnable later = this::draw;
         texture.setOnFrameAvailableListener(t -> {
             t.updateTexImage();
@@ -101,7 +104,7 @@ class Splitter {
         for (int i = 0; i < 2; i++) {
             EGL14.eglMakeCurrent(egl, targets[i], targets[i], context);
             // полный кадр, сдвинутый так, что в окно попадает только своя половина
-            GLES20.glViewport(-i * width, 0, 2 * width, height);
+            GLES20.glViewport(-i * width, 0, span * width, height);
             GLES20.glUniformMatrix4fv(matrixHandle, 1, false, matrix, 0);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
             EGLExt.eglPresentationTimeANDROID(egl, targets[i], System.nanoTime());

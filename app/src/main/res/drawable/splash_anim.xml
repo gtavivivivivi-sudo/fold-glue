@@ -1,0 +1,4 @@
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@drawable/splash">
+  <target android:name="l" android:animation="@animator/unfold"/>
+  <target android:name="r" android:animation="@animator/unfold"/>
+</animated-vector>

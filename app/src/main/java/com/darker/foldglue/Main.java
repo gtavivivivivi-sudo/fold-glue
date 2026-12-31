@@ -30,6 +30,9 @@ public class Main extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        // заставка растворяется, слегка увеличиваясь
+        getSplashScreen().setOnExitAnimationListener(splash -> splash.animate().alpha(0).scaleX(1.15f).scaleY(1.15f)
+                .setStartDelay(150).setDuration(300).withEndAction(splash::remove));
         pin = getPreferences(0).getInt("code", 10_000_000 + new java.security.SecureRandom().nextInt(90_000_000));
         getPreferences(0).edit().putInt("code", pin).apply();
         host_ = new FrameLayout(this);
@@ -194,6 +197,11 @@ public class Main extends Activity {
         info.setText("Код для B: " + pin);
         info.setTextSize(20);
         add(box, info);
+        CompoundButton laptop = st.toggle();
+        laptop.setText("Режим ноутбука (A горизонтально)");
+        laptop.setChecked(opt("laptop", 0) == 1);
+        laptop.setOnCheckedChangeListener((v, on) -> getPreferences(0).edit().putInt("laptop", on ? 1 : 0).apply());
+        add(box, laptop);
         add(box, big(st, "Запустить", R.drawable.ic_left, this::startServer));
         show(box, st, 1);
     }
@@ -283,6 +291,11 @@ public class Main extends Activity {
             getPreferences(0).edit().putString("ip", address).apply();
             join(address);
         }));
+        add(box, big(st, "Клавиатура (режим ноутбука)", R.drawable.ic_settings, () -> {
+            try { pin = Integer.parseInt(code.getText().toString()); }
+            catch (NumberFormatException e) { toast("Введи код"); return; }
+            keyboard(ip.getText().toString().trim());
+        }));
         show(box, st, 1);
     }
 
@@ -345,7 +358,7 @@ public class Main extends Activity {
             m.setAccessible(true);
             String script = "pkill -x foldglue_srv; sleep 0.3; CLASSPATH='" + getPackageCodePath()
                     + "' exec app_process /system/bin --nice-name=foldglue_srv com.darker.foldglue.FoldService " + pin + " " + opt("fps", 60) + " " + opt("scale", 100) + " " + opt("mbps", 6) + " " + opt("dpi", 280)
-                    + " " + opt("sound", 1) + " 2>&1";
+                    + " " + opt("sound", 1) + " " + (test ? 0 : opt("laptop", 0)) + " 2>&1";
             p = (java.lang.Process) m.invoke(null, new String[]{"sh", "-c", script}, null, null);
         } catch (Exception e) { report(e.toString()); return; }
         server = p;
@@ -595,6 +608,10 @@ public class Main extends Activity {
 
     private void view(String address, boolean isRight, Socket ready) {
         if (alive) return;
+        boolean lid = !isRight && !test && opt("laptop", 0) == 1 && server != null;
+        FoldService.W = lid ? 3200 : 1440;
+        FoldService.H = lid ? 720 : 1600;
+        if (lid) setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         host = address;
         right = isRight;
         first = ready;
@@ -696,6 +713,65 @@ public class Main extends Activity {
             if (panel.isAttachedToWindow() && panel.getChildAt(1).getVisibility() == View.VISIBLE) fold(panel);
         };
         getWindow().getDecorView().postDelayed(hider, seconds * 1000L);
+    }
+
+    private void keyboard(String address) {
+        new Thread(() -> {
+            try {
+                Socket s = handshake(address);
+                var o = new DataOutputStream(s.getOutputStream());
+                o.writeInt(2);
+                runOnUiThread(() -> showKeyboard(s, o));
+            } catch (IOException e) {
+                runOnUiThread(() -> toast(e instanceof Rejected ? "A не принял код" : "Не достучался до " + address));
+            }
+        }).start();
+    }
+
+    private void showKeyboard(Socket s, DataOutputStream o) {
+        socket = s;
+        out = o;
+        alive = true;
+        FoldService.W = 3200;
+        FoldService.H = 720;
+        right = false;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        Style st = new Style(this);
+        LinearLayout root = new LinearLayout(st.c);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(st.background());
+        root.setFitsSystemWindows(true);
+        TextView pad = new TextView(st.c);
+        pad.setText("Тачпад: повторяет экран A");
+        pad.setGravity(Gravity.CENTER);
+        GradientDrawable frame = new GradientDrawable();
+        frame.setStroke(3, 0x88888888);
+        frame.setCornerRadius(24);
+        pad.setBackground(frame);
+        pad.setOnTouchListener((v, e) -> { send(e, v.getWidth(), v.getHeight()); return true; });
+        root.addView(pad, new LinearLayout.LayoutParams(-1, 0, 2));
+        Button exit = st.button();
+        exit.setText("Отключиться");
+        exit.setOnClickListener(v -> {
+            try { s.close(); } catch (IOException ignored) { }
+            recreate();
+        });
+        root.addView(exit, new LinearLayout.LayoutParams(-1, -2));
+        root.addView(new Keyboard(st, new Keyboard.Out() {
+            @Override public void text(String text) {
+                var bytes = new ByteArrayOutputStream();
+                try {
+                    var d = new DataOutputStream(bytes);
+                    d.writeByte(2);
+                    d.writeUTF(text);
+                } catch (IOException impossible) { }
+                write(bytes.toByteArray());
+            }
+            @Override public void key(int code) {
+                write(java.nio.ByteBuffer.allocate(5).put((byte) 3).putInt(code).array());
+            }
+        }), new LinearLayout.LayoutParams(-1, 0, 3));
+        setContentView(root);
     }
 
     private void receive(Surface surface) {
