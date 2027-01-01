@@ -141,6 +141,10 @@ public class Main extends Activity {
         taps = 0;
         Style st = new Style(this);
         LinearLayout box = page(st, "FoldGlue");
+        TextView version = new TextView(st.c);
+        try { version.setText("v" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName); }
+        catch (PackageManager.NameNotFoundException ignored) { }
+        add(box, version);
         add(box, big(st, "Телефон A (левый)", R.drawable.ic_left, () -> pageA()));
         add(box, big(st, "Телефон B (правый)", R.drawable.ic_right, () -> pageB()));
         add(box, big(st, "Настройки", R.drawable.ic_settings, () -> options(1)));

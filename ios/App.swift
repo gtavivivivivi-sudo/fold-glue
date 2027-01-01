@@ -36,6 +36,7 @@ struct Root: View {
                 Image(systemName: "rectangle.split.2x1.fill").font(.system(size: 64))
                 Text("FoldGlue").font(.largeTitle.bold())
                 Text("Внешний экран раскладушки").opacity(0.7)
+                Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")).font(.caption).opacity(0.6)
                 VStack(spacing: 12) {
                     field("wifi", "IP телефона A", $ip, .numbersAndPunctuation)
                     field("key.fill", "Код с телефона A", $code, .numberPad)

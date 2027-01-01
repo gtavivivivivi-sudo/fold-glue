@@ -12,6 +12,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: echo "VERSION=0.$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
       - name: Сборка неподписанного IPA (подпишет AltStore)
         run: |
           mkdir -p Payload/FoldGlue.app
@@ -19,6 +21,7 @@ jobs:
           cp ios/Info.plist Payload/FoldGlue.app/
           xcrun actool ios/Assets.xcassets --compile Payload/FoldGlue.app --platform iphoneos --minimum-deployment-target 17.0 --app-icon AppIcon --output-partial-info-plist icon.plist
           /usr/libexec/PlistBuddy -c "Merge icon.plist" Payload/FoldGlue.app/Info.plist
+          for k in CFBundleShortVersionString CFBundleVersion; do /usr/libexec/PlistBuddy -c "Set :$k $VERSION" Payload/FoldGlue.app/Info.plist; done
           zip -qr FoldGlue.ipa Payload
       - uses: actions/upload-artifact@v4
         with: { name: fold-glue-ipa, path: FoldGlue.ipa }

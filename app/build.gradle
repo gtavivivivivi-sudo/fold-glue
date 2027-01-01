@@ -2,7 +2,7 @@ plugins { id 'com.android.application' version '8.7.3' }
 android {
     namespace 'com.darker.foldglue'
     compileSdk 35
-    defaultConfig { applicationId 'com.darker.foldglue'; minSdk 31; targetSdk 35; versionCode((System.currentTimeMillis() / 60000) as int); versionName '0.1' }
+    defaultConfig { applicationId 'com.darker.foldglue'; minSdk 31; targetSdk 35; versionCode((System.currentTimeMillis() / 60000) as int); versionName(System.getenv('VERSION') ?: '0.dev') }
     if (System.getenv('KEYSTORE_PASS')) {
         signingConfigs.debug {
             storeFile rootProject.file('fold.p12'); storeType 'pkcs12'; keyAlias 'fold'
