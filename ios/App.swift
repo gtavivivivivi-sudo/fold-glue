@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import Network
 
 @main struct FoldGlueApp: App {
     var body: some Scene { WindowGroup { Root() } }
@@ -15,6 +16,8 @@ struct Root: View {
     @State private var link: Link?
     @State private var error = ""
     @State private var settings = false
+    @State private var dark = false
+    @State private var brightness: CGFloat = 0.5
 
     private let gradient = LinearGradient(colors: [Color(red: 0.10, green: 0.14, blue: 0.49),
         Color(red: 0.27, green: 0.15, blue: 0.63), Color(red: 0, green: 0.41, blue: 0.36)],
@@ -26,6 +29,11 @@ struct Root: View {
         }
         .animation(.easeInOut(duration: 0.3), value: link == nil)
         .preferredColorScheme(.dark)
+        .overlay {
+            if dark { Color.black.ignoresSafeArea().onLongPressGesture { sleep(false) } }
+        }
+        .statusBarHidden(dark)
+        .persistentSystemOverlays(dark ? .hidden : .automatic)
         .sheet(isPresented: $settings) { options }
     }
 
@@ -45,6 +53,9 @@ struct Root: View {
                     .glassButton(prominent: true).controlSize(.large)
                 Button { settings = true } label: { Label("Настройки", systemImage: "slider.horizontal.3") }.glassButton()
                 if !error.isEmpty { Text(error).foregroundStyle(.yellow).multilineTextAlignment(.center) }
+                if error.contains("локальной сети") {
+                    Button("Открыть настройки") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }.glassButton()
+                }
             }.padding(28).foregroundStyle(.white)
         }
     }
@@ -102,11 +113,22 @@ struct Root: View {
         guard let pin = Int32(code) else { error = "Введи код"; return }
         error = ""
         let new = Link(host: ip.trimmingCharacters(in: .whitespaces), pin: pin)
-        new.failed = { message in error = message; link = nil }
+        new.failed = { message in sleep(false); error = message; link = nil }
+        new.folded = { shut in sleep(!shut) }
         link = new
     }
 
+    /** «Выключенный» экран: чёрный и без подсветки. */
+    private func sleep(_ off: Bool) {
+        if off == dark { return }
+        if off { brightness = UIScreen.main.brightness }
+        UIScreen.main.brightness = off ? 0 : brightness
+        dark = off
+        link?.dark = off
+    }
+
     private func disconnect() {
+        sleep(false)
         link?.close()
         link = nil
         UIApplication.shared.isIdleTimerDisabled = false
@@ -118,6 +140,8 @@ final class Link {
     let host: String
     let pin: Int32
     var failed: (String) -> Void = { _ in }
+    var folded: (Bool) -> Void = { _ in }
+    var dark = false
     private var fd: Int32 = -1
     private var generation = 0
     private let writer = DispatchQueue(label: "write")
@@ -146,7 +170,7 @@ final class Link {
             func fail(_ message: String) {
                 DispatchQueue.main.async { if mine == self.generation { self.close(); self.failed(message) } }
             }
-            guard ok == 0 else { Darwin.close(s); fail("Не достучался до \(host). Разрешён доступ к локальной сети?"); return }
+            guard ok == 0 else { Darwin.close(s); diagnose(host) { fail($0) }; return }
             fd = s
 
             func read(_ count: Int) -> Data? {
@@ -182,7 +206,13 @@ final class Link {
             }
             guard let format else { fail("Непонятный формат видео"); return }
 
-            while mine == generation, let size = int(), let packet = read(size) {
+            while mine == generation, let raw = int() {
+                let size = Int(Int32(truncatingIfNeeded: raw))
+                if size < 0 {
+                    DispatchQueue.main.async { self.folded(size == -2) }
+                    continue
+                }
+                guard let packet = read(size) else { break }
                 var avcc = Data()
                 for unit in units(packet) { avcc += bytes(Int32(unit.count)) + unit }
                 var block: CMBlockBuffer?
@@ -221,6 +251,26 @@ final class Link {
 
 func bytes(_ value: Int32) -> Data { withUnsafeBytes(of: value.bigEndian) { Data($0) } }
 
+/// Не подключились: спрашиваем у системы, не запрещён ли доступ к локальной сети.
+func diagnose(_ host: String, _ done: @escaping (String) -> Void) {
+    let probe = NWConnection(host: NWEndpoint.Host(host), port: 7345, using: .tcp)
+    let queue = DispatchQueue(label: "probe")
+    var finished = false
+    func finish() {
+        if finished { return }
+        finished = true
+        let denied = probe.currentPath?.unsatisfiedReason == .localNetworkDenied
+        probe.cancel()
+        done(denied ? "Нет доступа к локальной сети. Включи его для FoldGlue в настройках."
+                    : "Не достучался до \(host). Проверь IP и что склейка на A запущена.")
+    }
+    probe.stateUpdateHandler = { state in
+        if case .ready = state { finish() }
+    }
+    probe.start(queue: queue)
+    queue.asyncAfter(deadline: .now() + 3) { finish() }
+}
+
 /// Режет поток Annex B на NAL-блоки.
 func units(_ data: Data) -> [Data] {
     let b = [UInt8](data)
@@ -247,6 +297,7 @@ final class VideoView: UIView {
     private var sent = CGSize.zero
     private var last = CGSize.zero
     private var fingers: [UITouch] = []
+    private var pending: DispatchWorkItem?
 
     init(link: Link) {
         self.link = link
@@ -259,6 +310,15 @@ final class VideoView: UIView {
         super.layoutSubviews()
         guard bounds.size != last, bounds.width > 0 else { return }
         last = bounds.size
+        pending?.cancel()
+        // первый раз сразу, повороты только когда телефон улёгся
+        let work = DispatchWorkItem { [weak self] in self?.restart() }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (sent == .zero ? 0 : 1.5), execute: work)
+    }
+
+    private func restart() {
+        if link.dark { return }
         let quality = (UserDefaults.standard.object(forKey: "quality") as? Double ?? 100) / 100
         let scale = min(UIScreen.main.scale, 1080 / min(bounds.width, bounds.height)) * quality
         sent = CGSize(width: Int(bounds.width * scale) / 16 * 16, height: Int(bounds.height * scale) / 16 * 16)

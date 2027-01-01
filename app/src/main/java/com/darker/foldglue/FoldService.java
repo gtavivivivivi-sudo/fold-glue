@@ -245,7 +245,10 @@ public class FoldService {
             out.write(config);
             new Thread(() -> {
                 try {
+                    int told = 0;
                     while (!half.done) {
+                        int state = !sensed ? 0 : folded ? -2 : -1; // отрицательная длина = состояние шарнира
+                        if (state != told) { told = state; out.writeInt(state); }
                         byte[] d = q.poll(200, TimeUnit.MILLISECONDS);
                         if (d == null) continue;
                         out.writeInt(d.length);
@@ -257,7 +260,6 @@ public class FoldService {
             while (true) input(in, -2);
         } finally {
             coverId = -1;
-            folded = false;
             half.done = true;
             own.release();
         }
@@ -367,6 +369,7 @@ public class FoldService {
                     out.writeFloat(brightness[0]);
                     out.writeFloat(audio.getStreamVolume(AudioManager.STREAM_MUSIC)
                             / (float) audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                    out.writeFloat(folded ? 1 : 0);
                 }
             }
         } catch (Exception ignored) {
@@ -489,7 +492,8 @@ public class FoldService {
     }
 
     private final float[] facing = new float[2];
-    private boolean covered, folded, pending;
+    private boolean covered, pending;
+    private volatile boolean folded, sensed; // sensed: B уже прислал свои датчики
     private long since;
     private volatile int coverId = -1;
 
@@ -500,8 +504,11 @@ public class FoldService {
         boolean now = (useNear && covered) || (useTilt && opposite(tilt));
         long time = SystemClock.uptimeMillis();
         if (now != pending) { pending = now; since = time; }
-        if (now == folded || time - since < 600 || coverId < 0 || calibrating) return;
+        if (half == 1) sensed = true;
+        if (now == folded || time - since < 600 || calibrating || !sensed) return;
         folded = now;
+        System.out.println("FOLD " + (folded ? 1 : 0));
+        if (coverId < 0) return;
         int main = display.getDisplay().getDisplayId();
         String task = topTask(folded ? main : coverId);
         if (task != null) run("am", "display", "move-stack", task, String.valueOf(folded ? coverId : main));
@@ -583,7 +590,6 @@ public class FoldService {
 
     void coverGone() {
         coverId = -1;
-        folded = false;
     }
 
     void webTouch(int action, int x, int y) throws Exception {

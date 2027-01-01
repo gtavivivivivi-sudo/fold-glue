@@ -382,6 +382,9 @@ public class Main extends Activity {
                         int beep = line.charAt(4) - '0';
                         String text = line.substring(6);
                         runOnUiThread(() -> calibration(beep, text));
+                    } else if (line.startsWith("FOLD ")) {
+                        boolean shut = line.endsWith("1");
+                        runOnUiThread(() -> folded(shut));
                     } else if (line.equals("PEER")) peer = true;
                     else if (line.equals("READY")) {
                         ready = true;
@@ -473,13 +476,15 @@ public class Main extends Activity {
                         track.write(pcm, 0, pcm.length);
                     } else {
                         float light = in.readFloat(), now = in.readFloat();
+                        boolean shut = in.readFloat() > 0;
+                        runOnUiThread(() -> folded(shut));
                         if (opt("sync", 1) == 0) continue;
                         if (now != volume) {
                             volume = now;
                             audio.setStreamVolume(AudioManager.STREAM_MUSIC,
                                     Math.round(now * audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), 0);
                         }
-                        if (light >= 0) runOnUiThread(() -> {
+                        if (light >= 0 && blackout == null) runOnUiThread(() -> {
                             var attrs = getWindow().getAttributes();
                             attrs.screenBrightness = Math.min(1, light);
                             getWindow().setAttributes(attrs);
@@ -541,6 +546,30 @@ public class Main extends Activity {
     }
 
     private TextView prompt;
+    private Runnable rotate;
+    private View blackout;
+
+    /** «Выключенный» экран: чёрный на минимальной яркости, поворот заморожен. Долгий тап будит. */
+    private void folded(boolean off) {
+        if (!alive || off == (blackout != null)) return;
+        var attrs = getWindow().getAttributes();
+        if (off) {
+            blackout = new View(this);
+            blackout.setBackgroundColor(0xFF000000);
+            blackout.setOnLongClickListener(v -> { folded(false); return true; });
+            addContentView(blackout, new FrameLayout.LayoutParams(-1, -1));
+            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED);
+        } else {
+            ((ViewGroup) blackout.getParent()).removeView(blackout);
+            blackout = null;
+            getWindow().getDecorView().postDelayed(() -> {
+                if (blackout == null && (primary || external))
+                    setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
+            }, 1500);
+        }
+        attrs.screenBrightness = off ? 0 : -1;
+        getWindow().setAttributes(attrs);
+    }
 
     /** Крупная подсказка калибровки. Сигналы: один = сложи или итог, двойной = разложи. */
     private void calibration(int beep, String text) {
@@ -863,7 +892,14 @@ public class Main extends Activity {
         super.onConfigurationChanged(config);
         // C повернули: переподключаемся с новым размером
         if (alive && external) try { if (socket != null) socket.close(); } catch (IOException ignored) { }
-        if (alive && primary && wantedMode(mode) != mode) write(new byte[]{1, (byte) (10 + wantedMode(mode))});
+        // при складывании телефоны крутятся: ждём, пока улягутся
+        var decor = getWindow().getDecorView();
+        if (rotate != null) decor.removeCallbacks(rotate);
+        rotate = () -> {
+            if (alive && primary && blackout == null && wantedMode(mode) != mode)
+                write(new byte[]{1, (byte) (10 + wantedMode(mode))});
+        };
+        decor.postDelayed(rotate, 1500);
     }
 
     private SurfaceView screenView;
@@ -953,7 +989,12 @@ public class Main extends Activity {
                 int flags = MediaCodec.BUFFER_FLAG_CODEC_CONFIG;
                 int packets = 0;
                 while (alive) {
-                    byte[] data = new byte[in.readInt()];
+                    int length = in.readInt();
+                    if (length < 0) { // это телефон C: гаснет, пока раскладушка раскрыта
+                        runOnUiThread(() -> folded(length == -1));
+                        continue;
+                    }
+                    byte[] data = new byte[length];
                     in.readFully(data);
                     if (packets++ % 15 == 0) status(codec + "\nпакетов получено: " + packets);
                     int i = d.dequeueInputBuffer(-1);
