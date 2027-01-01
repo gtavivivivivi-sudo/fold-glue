@@ -7,6 +7,7 @@ permissions:
   contents: write
 jobs:
   ipa:
+    permissions: { contents: write }
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -25,3 +26,8 @@ jobs:
         run: |
           gh release view ios >/dev/null 2>&1 || gh release create ios --title "iOS (unsigned IPA)" --notes "Для SideStore / AltStore"
           gh release upload ios FoldGlue.ipa --clobber
+      - name: IPA в Releases (прямая ссылка без входа)
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release view ios-latest >/dev/null 2>&1 || gh release create ios-latest --title "iOS IPA" --notes "Неподписанный IPA для AltStore и SideStore"
+          gh release upload ios-latest FoldGlue.ipa --clobber
