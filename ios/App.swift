@@ -8,38 +8,107 @@ import AVFoundation
 struct Root: View {
     @AppStorage("ip") private var ip = ""
     @AppStorage("code") private var code = ""
+    @AppStorage("quality") private var quality = 100.0
+    @AppStorage("size") private var size = 390.0
+    @AppStorage("buttons") private var buttons = true
+    @AppStorage("awake") private var awake = true
     @State private var link: Link?
     @State private var error = ""
+    @State private var settings = false
+
+    private let gradient = LinearGradient(colors: [Color(red: 0.10, green: 0.14, blue: 0.49),
+        Color(red: 0.27, green: 0.15, blue: 0.63), Color(red: 0, green: 0.41, blue: 0.36)],
+        startPoint: .topLeading, endPoint: .bottomTrailing)
 
     var body: some View {
-        if let link {
-            VStack(spacing: 0) {
-                Screen(link: link)
-                HStack {
-                    Button("Назад") { link.command(0) }.frame(maxWidth: .infinity)
-                    Button("Домой") { link.command(1) }.frame(maxWidth: .infinity)
-                    Button("Сюда") { link.command(6) }.frame(maxWidth: .infinity)
-                    Button("Туда") { link.command(7) }.frame(maxWidth: .infinity)
-                    Button("Выход") { link.close(); self.link = nil }.frame(maxWidth: .infinity)
-                }.padding(.vertical, 10)
-            }
-            .background(Color.black)
-            .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
-        } else {
-            VStack(spacing: 16) {
-                Text("FoldGlue C").font(.largeTitle)
-                TextField("IP телефона A", text: $ip).keyboardType(.numbersAndPunctuation)
-                TextField("Код с телефона A", text: $code).keyboardType(.numberPad)
-                Button("Подключиться") {
-                    guard let pin = Int32(code) else { error = "Введи код"; return }
-                    error = ""
-                    let new = Link(host: ip.trimmingCharacters(in: .whitespaces), pin: pin)
-                    new.failed = { message in error = message; link = nil }
-                    link = new
-                }.buttonStyle(.borderedProminent)
-                Text(error).foregroundColor(.red)
-            }.textFieldStyle(.roundedBorder).padding(32)
+        Group {
+            if let link { viewer(link).transition(.opacity) } else { home.transition(.opacity) }
         }
+        .animation(.easeInOut(duration: 0.3), value: link == nil)
+        .preferredColorScheme(.dark)
+        .sheet(isPresented: $settings) { options }
+    }
+
+    private var home: some View {
+        ZStack {
+            gradient.ignoresSafeArea()
+            VStack(spacing: 18) {
+                Image(systemName: "rectangle.split.2x1.fill").font(.system(size: 64))
+                Text("FoldGlue").font(.largeTitle.bold())
+                Text("Внешний экран раскладушки").opacity(0.7)
+                VStack(spacing: 12) {
+                    field("wifi", "IP телефона A", $ip, .numbersAndPunctuation)
+                    field("key.fill", "Код с телефона A", $code, .numberPad)
+                }.padding().background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+                Button(action: connect) { Label("Подключиться", systemImage: "link").frame(maxWidth: .infinity) }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                Button { settings = true } label: { Label("Настройки", systemImage: "slider.horizontal.3") }
+                if !error.isEmpty { Text(error).foregroundStyle(.yellow).multilineTextAlignment(.center) }
+            }.padding(28).foregroundStyle(.white)
+        }
+    }
+
+    private func field(_ icon: String, _ hint: String, _ text: Binding<String>, _ keyboard: UIKeyboardType) -> some View {
+        HStack {
+            Image(systemName: icon).frame(width: 28)
+            TextField(hint, text: text).keyboardType(keyboard)
+        }
+    }
+
+    private var options: some View {
+        NavigationStack {
+            Form {
+                Section("Картинка (со следующего подключения)") {
+                    Text("Качество: \(Int(quality))%")
+                    Slider(value: $quality, in: 50...100, step: 10)
+                    Text("Ширина стола: \(Int(size)) (больше = мельче)")
+                    Slider(value: $size, in: 320...520, step: 10)
+                }
+                Section("Управление") {
+                    Toggle("Кнопки внизу", isOn: $buttons)
+                    Toggle("Не гасить экран", isOn: $awake)
+                }
+            }
+            .navigationTitle("Настройки")
+            .toolbar { Button("Готово") { settings = false } }
+        }
+    }
+
+    private func viewer(_ link: Link) -> some View {
+        VStack(spacing: 0) {
+            Screen(link: link)
+            if buttons {
+                HStack {
+                    key("chevron.left") { link.command(0) }
+                    key("house.fill") { link.command(1) }
+                    key("arrow.down.to.line") { link.command(6) }
+                    key("arrow.up.to.line") { link.command(7) }
+                    key("power") { disconnect() }
+                }.padding(.vertical, 10)
+            } else {
+                Button("Отключиться") { disconnect() }.font(.caption2).padding(2)
+            }
+        }
+        .background(Color.black)
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = awake }
+    }
+
+    private func key(_ icon: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: icon).font(.title2).frame(maxWidth: .infinity) }
+    }
+
+    private func connect() {
+        guard let pin = Int32(code) else { error = "Введи код"; return }
+        error = ""
+        let new = Link(host: ip.trimmingCharacters(in: .whitespaces), pin: pin)
+        new.failed = { message in error = message; link = nil }
+        link = new
+    }
+
+    private func disconnect() {
+        link?.close()
+        link = nil
+        UIApplication.shared.isIdleTimerDisabled = false
     }
 }
 
@@ -93,7 +162,8 @@ final class Link {
 
             send(bytes(0x464F4C44) + bytes(pin))
             guard int() == 0x464F4C44, read(1)?.first == 1 else { fail("A не принял код"); return }
-            send(bytes(4) + bytes(width) + bytes(height) + bytes(width * 160 / 390))
+            let across = Int32(UserDefaults.standard.object(forKey: "size") as? Double ?? 390)
+            send(bytes(4) + bytes(width) + bytes(height) + bytes(width * 160 / across))
             guard int() != nil, let length = int(), let config = read(length) else { fail("A не прислал видео"); return }
 
             let sets = units(config)
@@ -188,7 +258,8 @@ final class VideoView: UIView {
         super.layoutSubviews()
         guard bounds.size != last, bounds.width > 0 else { return }
         last = bounds.size
-        let scale = min(UIScreen.main.scale, 1080 / min(bounds.width, bounds.height))
+        let quality = (UserDefaults.standard.object(forKey: "quality") as? Double ?? 100) / 100
+        let scale = min(UIScreen.main.scale, 1080 / min(bounds.width, bounds.height)) * quality
         sent = CGSize(width: Int(bounds.width * scale) / 16 * 16, height: Int(bounds.height * scale) / 16 * 16)
         link.start(width: Int32(sent.width), height: Int32(sent.height), layer: layer as! AVSampleBufferDisplayLayer)
     }

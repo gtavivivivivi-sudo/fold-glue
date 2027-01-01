@@ -17,6 +17,8 @@ jobs:
           mkdir -p Payload/FoldGlue.app
           xcrun -sdk iphoneos swiftc -parse-as-library -swift-version 5 -O -target arm64-apple-ios17.0 ios/App.swift -o Payload/FoldGlue.app/FoldGlue
           cp ios/Info.plist Payload/FoldGlue.app/
+          xcrun actool ios/Assets.xcassets --compile Payload/FoldGlue.app --platform iphoneos --minimum-deployment-target 17.0 --app-icon AppIcon --output-partial-info-plist icon.plist
+          /usr/libexec/PlistBuddy -c "Merge icon.plist" Payload/FoldGlue.app/Info.plist
           zip -qr FoldGlue.ipa Payload
       - uses: actions/upload-artifact@v4
         with: { name: fold-glue-ipa, path: FoldGlue.ipa }
