@@ -8,7 +8,7 @@ permissions:
 jobs:
   ipa:
     permissions: { contents: write }
-    runs-on: macos-latest
+    runs-on: macos-26   # SDK iOS 26 нужен для Liquid Glass
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

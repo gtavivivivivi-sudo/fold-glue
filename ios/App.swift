@@ -39,10 +39,10 @@ struct Root: View {
                 VStack(spacing: 12) {
                     field("wifi", "IP телефона A", $ip, .numbersAndPunctuation)
                     field("key.fill", "Код с телефона A", $code, .numberPad)
-                }.padding().background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+                }.padding().glassCard()
                 Button(action: connect) { Label("Подключиться", systemImage: "link").frame(maxWidth: .infinity) }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                Button { settings = true } label: { Label("Настройки", systemImage: "slider.horizontal.3") }
+                    .glassButton(prominent: true).controlSize(.large)
+                Button { settings = true } label: { Label("Настройки", systemImage: "slider.horizontal.3") }.glassButton()
                 if !error.isEmpty { Text(error).foregroundStyle(.yellow).multilineTextAlignment(.center) }
             }.padding(28).foregroundStyle(.white)
         }
@@ -84,7 +84,7 @@ struct Root: View {
                     key("arrow.down.to.line") { link.command(6) }
                     key("arrow.up.to.line") { link.command(7) }
                     key("power") { disconnect() }
-                }.padding(.vertical, 10)
+                }.padding(.vertical, 12).glassCard().padding(8)
             } else {
                 Button("Отключиться") { disconnect() }.font(.caption2).padding(2)
             }
@@ -293,5 +293,24 @@ final class VideoView: UIView {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         if !fingers.isEmpty { report(3, 0) }
         fingers.removeAll()
+    }
+}
+
+/// Liquid Glass на iOS 26+, на старых обычный материал.
+extension View {
+    @ViewBuilder func glassCard() -> some View {
+        if #available(iOS 26.0, *) {
+            glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24))
+        } else {
+            background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
+        }
+    }
+
+    @ViewBuilder func glassButton(prominent: Bool = false) -> some View {
+        if #available(iOS 26.0, *) {
+            if prominent { buttonStyle(.glassProminent) } else { buttonStyle(.glass) }
+        } else {
+            if prominent { buttonStyle(.borderedProminent) } else { buttonStyle(.bordered) }
+        }
     }
 }
