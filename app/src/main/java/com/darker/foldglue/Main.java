@@ -55,7 +55,7 @@ public class Main extends Activity {
         int code = getPreferences(0).getInt("lastCode", 0);
         String saved = getPreferences(0).getString("ip", "");
         if (code == 0) return;
-        toast("Ищу прошлый телефон A…");
+        toast(L.t("Ищу прошлый телефон A…"));
         new Thread(() -> {
             String address = saved;
             try (DatagramSocket u = new DatagramSocket()) {
@@ -145,12 +145,12 @@ public class Main extends Activity {
         try { version.setText("v" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName); }
         catch (PackageManager.NameNotFoundException ignored) { }
         add(box, version);
-        add(box, big(st, "Телефон A (левый)", R.drawable.ic_left, () -> pageA()));
-        add(box, big(st, "Телефон B (правый)", R.drawable.ic_right, () -> pageB()));
-        add(box, big(st, "Настройки", R.drawable.ic_settings, () -> options(1)));
+        add(box, big(st, L.t("Телефон A (левый)"), R.drawable.ic_left, () -> pageA()));
+        add(box, big(st, L.t("Телефон B (правый)"), R.drawable.ic_right, () -> pageB()));
+        add(box, big(st, L.t("Настройки"), R.drawable.ic_settings, () -> options(1)));
         // один тап открывает дизайн, три быстрых открывают тест-режим
         Runnable open = () -> { taps = 0; if (onStart) settings(1); };
-        add(box, big(st, "Дизайн", R.drawable.ic_settings, () -> {
+        add(box, big(st, L.t("Дизайн"), R.drawable.ic_settings, () -> {
             box.removeCallbacks(open);
             if (++taps >= 3 && !testUnlocked) {
                 taps = 0;
@@ -163,51 +163,51 @@ public class Main extends Activity {
     }
 
     private Button testButton(Style st) {
-        return big(st, "Тест (один телефон)", R.drawable.ic_swap, () -> { test = true; startServer(); });
+        return big(st, L.t("Тест (один телефон)"), R.drawable.ic_swap, () -> { test = true; startServer(); });
     }
 
     private void ask(String question, Intent target) {
         Style st = new Style(this);
         var dialog = st.kind < 3 ? new com.google.android.material.dialog.MaterialAlertDialogBuilder(st.c).setMessage(question)
-                .setPositiveButton("Открыть", (d, w) -> open(target)).setNegativeButton("Отмена", null).create()
+                .setPositiveButton(L.t("Открыть"), (d, w) -> open(target)).setNegativeButton(L.t("Отмена"), null).create()
                 : new AlertDialog.Builder(st.c).setMessage(question)
-                .setPositiveButton("Открыть", (d, w) -> open(target)).setNegativeButton("Отмена", null).create();
+                .setPositiveButton(L.t("Открыть"), (d, w) -> open(target)).setNegativeButton(L.t("Отмена"), null).create();
         dialog.show();
     }
 
     private void open(Intent target) {
         try { startActivity(target); }
-        catch (ActivityNotFoundException e) { toast("Нечем открыть"); }
+        catch (ActivityNotFoundException e) { toast(L.t("Нечем открыть")); }
     }
 
     /** Достаёт из системного лога строки о сервисе (logcat от имени shell). */
     /** Окно с ошибкой, текст можно скопировать. */
     private void report(String error) {
         String text = error + "\n\nAndroid " + Build.VERSION.RELEASE
-                + (Shizuku.pingBinder() ? "\nShizuku API " + Shizuku.getVersion() + ", uid " + Shizuku.getUid() : "\nShizuku не запущен");
-        new AlertDialog.Builder(this).setTitle("Не запустилось").setMessage(text)
-                .setPositiveButton("Копировать", (d, w) -> getSystemService(ClipboardManager.class)
+                + (Shizuku.pingBinder() ? "\nShizuku API " + Shizuku.getVersion() + ", uid " + Shizuku.getUid() : L.t("\nShizuku не запущен"));
+        new AlertDialog.Builder(this).setTitle(L.t("Не запустилось")).setMessage(text)
+                .setPositiveButton(L.t("Копировать"), (d, w) -> getSystemService(ClipboardManager.class)
                         .setPrimaryClip(ClipData.newPlainText("FoldGlue", text)))
-                .setNegativeButton("Закрыть", null).show();
+                .setNegativeButton(L.t("Закрыть"), null).show();
     }
 
     private void pageA() {
         if (!onStart) return;
         onStart = false;
         Style st = new Style(this);
-        LinearLayout box = page(st, "Телефон A");
+        LinearLayout box = page(st, L.t("Телефон A"));
         getPreferences(0).edit().remove("lastCode").apply(); // теперь это A, а не B
         pin = getPreferences(0).getInt("code", pin);
         TextView info = new TextView(st.c);
-        info.setText("Код для B: " + pin);
+        info.setText(L.t("Код для B: ") + pin);
         info.setTextSize(20);
         add(box, info);
         CompoundButton laptop = st.toggle();
-        laptop.setText("Режим ноутбука (A горизонтально)");
+        laptop.setText(L.t("Режим ноутбука (A горизонтально)"));
         laptop.setChecked(opt("laptop", 0) == 1);
         laptop.setOnCheckedChangeListener((v, on) -> getPreferences(0).edit().putInt("laptop", on ? 1 : 0).apply());
         add(box, laptop);
-        add(box, big(st, "Запустить", R.drawable.ic_left, this::startServer));
+        add(box, big(st, L.t("Запустить"), R.drawable.ic_left, this::startServer));
         show(box, st, 1);
     }
 
@@ -250,20 +250,20 @@ public class Main extends Activity {
     private void options(int dir) {
         onStart = false;
         Style st = new Style(this);
-        LinearLayout box = page(st, "Настройки");
-        head(box, st, "Экран (на телефоне A, со следующего запуска)");
+        LinearLayout box = page(st, L.t("Настройки"));
+        head(box, st, L.t("Экран (на телефоне A, со следующего запуска)"));
         slider(box, st, "FPS", "fps", 15, 60, 5, 60, "");
-        slider(box, st, "Качество картинки", "scale", 50, 100, 5, 100, "%");
-        slider(box, st, "Битрейт на половину", "mbps", 2, 12, 1, 6, " Мбит/с");
-        slider(box, st, "Плотность (меньше = мельче)", "dpi", 200, 360, 10, 280, " dpi");
-        toggle(box, st, "Передавать звук на B", "sound");
-        toggle(box, st, "Складывание по датчикам (на A и B)", "fold");
-        head(box, st, "Панель кнопок (на этом телефоне)");
-        slider(box, st, "Прятать через", "hide", 0, 15, 1, 4, " с (0 = никогда)");
-        slider(box, st, "Видимость", "alpha", 20, 100, 10, 70, "%");
-        head(box, st, "На телефоне B");
-        toggle(box, st, "Громкость и яркость как на A", "sync");
-        add(box, big(st, "Сбросить всё", R.drawable.ic_close, () -> {
+        slider(box, st, L.t("Качество картинки"), "scale", 50, 100, 5, 100, "%");
+        slider(box, st, L.t("Битрейт на половину"), "mbps", 2, 12, 1, 6, " Мбит/с");
+        slider(box, st, L.t("Плотность (меньше = мельче)"), "dpi", 200, 360, 10, 280, " dpi");
+        toggle(box, st, L.t("Передавать звук на B"), "sound");
+        toggle(box, st, L.t("Складывание по датчикам (на A и B)"), "fold");
+        head(box, st, L.t("Панель кнопок (на этом телефоне)"));
+        slider(box, st, L.t("Прятать через"), "hide", 0, 15, 1, 4, L.t(" с (0 = никогда)"));
+        slider(box, st, L.t("Видимость"), "alpha", 20, 100, 10, 70, "%");
+        head(box, st, L.t("На телефоне B"));
+        toggle(box, st, L.t("Громкость и яркость как на A"), "sync");
+        add(box, big(st, L.t("Сбросить всё"), R.drawable.ic_close, () -> {
             var e = getPreferences(0).edit();
             for (String key : new String[]{"fps", "scale", "mbps", "dpi", "sound", "hide", "alpha", "sync", "fold", "stacked"}) e.remove(key);
             e.apply();
@@ -276,37 +276,37 @@ public class Main extends Activity {
         if (!onStart) return;
         onStart = false;
         Style st = new Style(this);
-        LinearLayout box = page(st, "Телефон B");
+        LinearLayout box = page(st, L.t("Телефон B"));
         EditText ip = new EditText(st.c);
-        ip.setHint("IP телефона A");
+        ip.setHint(L.t("IP телефона A"));
         ip.setText(getPreferences(0).getString("ip", ""));
         EditText code = new EditText(st.c);
-        code.setHint("Код с телефона A");
+        code.setHint(L.t("Код с телефона A"));
         code.setInputType(2);
         add(box, ip);
         add(box, code);
         LinearLayout found = new LinearLayout(st.c);
         found.setOrientation(LinearLayout.VERTICAL);
-        add(box, big(st, "Искать телефон A", R.drawable.ic_recent, () -> search(st, found, ip)));
+        add(box, big(st, L.t("Искать телефон A"), R.drawable.ic_recent, () -> search(st, found, ip)));
         add(box, found);
         search(st, found, ip);
-        add(box, big(st, "Подключиться", R.drawable.ic_right, () -> {
+        add(box, big(st, L.t("Подключиться"), R.drawable.ic_right, () -> {
             try { pin = Integer.parseInt(code.getText().toString()); }
-            catch (NumberFormatException e) { toast("Введи код"); return; }
+            catch (NumberFormatException e) { toast(L.t("Введи код")); return; }
             String address = ip.getText().toString().trim();
             getPreferences(0).edit().putString("ip", address).apply();
             external = false;
             join(address);
         }));
-        add(box, big(st, "Телефон C (внешний экран)", R.drawable.ic_swap, () -> {
+        add(box, big(st, L.t("Телефон C (внешний экран)"), R.drawable.ic_swap, () -> {
             try { pin = Integer.parseInt(code.getText().toString()); }
-            catch (NumberFormatException e) { toast("Введи код"); return; }
+            catch (NumberFormatException e) { toast(L.t("Введи код")); return; }
             external = true;
             join(ip.getText().toString().trim());
         }));
-        add(box, big(st, "Клавиатура (режим ноутбука)", R.drawable.ic_settings, () -> {
+        add(box, big(st, L.t("Клавиатура (режим ноутбука)"), R.drawable.ic_settings, () -> {
             try { pin = Integer.parseInt(code.getText().toString()); }
-            catch (NumberFormatException e) { toast("Введи код"); return; }
+            catch (NumberFormatException e) { toast(L.t("Введи код")); return; }
             keyboard(ip.getText().toString().trim());
         }));
         show(box, st, 1);
@@ -315,9 +315,9 @@ public class Main extends Activity {
     private void settings(int dir) {
         onStart = false;
         Style st = new Style(this);
-        LinearLayout box = page(st, "Дизайн");
+        LinearLayout box = page(st, L.t("Дизайн"));
         CompoundButton dark = st.toggle();
-        dark.setText("Тёмная тема");
+        dark.setText(L.t("Тёмная тема"));
         dark.setChecked(st.dark);
         dark.setOnCheckedChangeListener((v, on) -> { Style.prefs(this).edit().putBoolean("dark", on).apply(); settings(0); });
         add(box, dark);
@@ -341,14 +341,14 @@ public class Main extends Activity {
     private void startServer() {
         if (!Shizuku.pingBinder()) {
             Intent app = getPackageManager().getLaunchIntentForPackage("moe.shizuku.privileged.api");
-            if (app != null) ask("Shizuku не запущен. Открыть его?", app);
-            else ask("Shizuku не скачан. Открыть страницу загрузки?",
+            if (app != null) ask(L.t("Shizuku не запущен. Открыть его?"), app);
+            else ask(L.t("Shizuku не скачан. Открыть страницу загрузки?"),
                     new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://shizuku.rikka.app/download/")));
             return;
         }
         if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
             Shizuku.requestPermission(1);
-            toast("Разреши доступ и нажми ещё раз");
+            toast(L.t("Разреши доступ и нажми ещё раз"));
             return;
         }
         var args = new Shizuku.UserServiceArgs(new ComponentName(this, FoldService.class))
@@ -361,7 +361,7 @@ public class Main extends Activity {
 
     /** Свой сервер через app_process: UserService от Shizuku на части прошивок падает. */
     private void launch() {
-        toast("Запускаю сервер…");
+        toast(L.t("Запускаю сервер…"));
         ready = peer = false;
         var output = new java.util.ArrayDeque<String>();
         java.lang.Process p;
@@ -381,7 +381,7 @@ public class Main extends Activity {
                     if (line.startsWith("CAL ")) {
                         int beep = line.charAt(4) - '0';
                         String text = line.substring(6);
-                        runOnUiThread(() -> calibration(beep, text));
+                        runOnUiThread(() -> calibration(beep, L.any(text)));
                     } else if (line.startsWith("FOLD ")) {
                         boolean shut = line.endsWith("1");
                         runOnUiThread(() -> folded(shut));
@@ -398,12 +398,12 @@ public class Main extends Activity {
             if (!ready && server == p) runOnUiThread(() -> {
                 synchronized (output) { String code = "?";
                     try { code = String.valueOf(p.waitFor()); } catch (InterruptedException ignored) { }
-                    report("Сервер завершился, код " + code + ".\n" + String.join("\n", output)); }
+                    report(L.t("Сервер завершился, код ") + code + ".\n" + String.join("\n", output)); }
             });
         }).start();
         host_.postDelayed(() -> {
             if (ready || server != p || isFinishing()) return;
-            synchronized (output) { report("Сервер не ответил за 10 секунд.\n" + String.join("\n", output)); }
+            synchronized (output) { report(L.t("Сервер не ответил за 10 секунд.\n") + String.join("\n", output)); }
             server = null;
             p.destroy();
         }, 10_000);
@@ -439,7 +439,7 @@ public class Main extends Activity {
                     } catch (SocketTimeoutException next) { }
                 }
             } catch (IOException ignored) { }
-            if (seen.isEmpty()) runOnUiThread(() -> { if (found.isAttachedToWindow()) toast("Телефон A не найден. Он запущен и в той же сети?"); });
+            if (seen.isEmpty()) runOnUiThread(() -> { if (found.isAttachedToWindow()) toast(L.t("Телефон A не найден. Он запущен и в той же сети?")); });
         }).start();
     }
 
@@ -509,7 +509,7 @@ public class Main extends Activity {
             o.writeInt(FoldService.MAGIC);
             o.writeInt(pin);
             var in = new DataInputStream(s.getInputStream());
-            if (in.readInt() != FoldService.MAGIC) throw new IOException("чужой сервер");
+            if (in.readInt() != FoldService.MAGIC) throw new IOException(L.t("чужой сервер"));
             if (!in.readBoolean()) throw new Rejected();
             s.setSoTimeout(0);
             return s;
@@ -524,7 +524,7 @@ public class Main extends Activity {
     private void join(String address) {
         if (joining) return;
         joining = true;
-        toast("Стучусь к A…");
+        toast(L.t("Стучусь к A…"));
         new Thread(() -> {
             try {
                 Socket s = handshake(address);
@@ -538,8 +538,8 @@ public class Main extends Activity {
                 runOnUiThread(() -> {
                     joining = false;
                     pin = getPreferences(0).getInt("code", pin); // вернуть свой код после попытки B
-                    toast(e instanceof Rejected ? "A не принял код (после 5 ошибок ждать 5 минут)"
-                            : "Не достучался до " + address);
+                    toast(e instanceof Rejected ? L.t("A не принял код (после 5 ошибок ждать 5 минут)")
+                            : L.t("Не достучался до ") + address);
                 });
             }
         }).start();
@@ -582,7 +582,7 @@ public class Main extends Activity {
             addContentView(prompt, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
         }
         prompt.setText(text);
-        if (text.startsWith("Готово") || text.startsWith("Не вышло")) {
+        if (text.startsWith(L.t("Готово")) || text.startsWith(L.t("Не вышло"))) {
             TextView done = prompt;
             done.postDelayed(() -> ((ViewGroup) done.getParent()).removeView(done), 6000);
         }
@@ -599,23 +599,23 @@ public class Main extends Activity {
                     if (a instanceof Inet4Address && a.isSiteLocalAddress() && !n.getName().startsWith("tun"))
                         return a.getHostAddress();
         } catch (SocketException ignored) { }
-        return "IP-телефона-A";
+        return L.t("IP-телефона-A");
     }
 
     private void waitForB() {
         onStart = false;
         Style st = new Style(this);
-        LinearLayout box = page(st, "Жду телефон B");
+        LinearLayout box = page(st, L.t("Жду телефон B"));
         TextView info = new TextView(st.c);
-        info.setText("Код для B: " + pin);
+        info.setText(L.t("Код для B: ") + pin);
         info.setTextSize(24);
         add(box, info);
         TextView web = new TextView(st.c);
-        web.setText("iPhone как обложка (Safari, та же сеть):\nhttp://" + localAddress() + ":" + Web.PORT + "/?c=" + pin);
+        web.setText(L.t("iPhone как обложка (Safari, та же сеть):\nhttp://") + localAddress() + ":" + Web.PORT + "/?c=" + pin);
         web.setTextIsSelectable(true);
         add(box, web);
         add(box, new ProgressBar(st.c));
-        add(box, big(st, "Показать без B", R.drawable.ic_left, () -> join("127.0.0.1")));
+        add(box, big(st, L.t("Показать без B"), R.drawable.ic_left, () -> join("127.0.0.1")));
         show(box, st, 1);
         box.postDelayed(new Runnable() {
             @Override public void run() {
@@ -631,7 +631,7 @@ public class Main extends Activity {
     private volatile String problem = "";
 
     private void status(String text) {
-        String all = text + (problem.isEmpty() ? "" : "\nОшибка: " + problem);
+        String all = text + (problem.isEmpty() ? "" : L.t("\nОшибка: ") + problem);
         runOnUiThread(() -> { if (diag != null) diag.setText(all); });
     }
     private Socket first;
@@ -657,7 +657,7 @@ public class Main extends Activity {
         picture.setImageResource(right ? R.drawable.ic_right : R.drawable.ic_left);
         card.addView(picture, new LinearLayout.LayoutParams((int) (72 * d), (int) (72 * d)));
         TextView text = new TextView(st.c);
-        text.setText("Твой девайс нашелся но еще не передал кадр!");
+        text.setText(L.t("Твой девайс нашелся но еще не передал кадр!"));
         text.setTextColor(0xFFFFFFFF);
         text.setTextSize(18);
         text.setGravity(Gravity.CENTER);
@@ -762,14 +762,14 @@ public class Main extends Activity {
         if (external) { // сложить: приложение на C; разложить: обратно на большой экран
             for (int cmd : new int[]{6, 7}) {
                 Button move = st.button();
-                move.setText(cmd == 6 ? "Сюда" : "Туда");
+                move.setText(cmd == 6 ? L.t("Сюда") : L.t("Туда"));
                 move.setOnClickListener(v -> write(new byte[]{1, (byte) cmd}));
                 buttons.addView(move, new LinearLayout.LayoutParams(-2, side));
             }
         }
         if (primary && !test) {
             Button tune = st.button();
-            tune.setText("Калибр.");
+            tune.setText(L.t("Калибр."));
             tune.setOnClickListener(v -> write(new byte[]{1, 8}));
             buttons.addView(tune, new LinearLayout.LayoutParams(-2, side));
         }
@@ -823,7 +823,7 @@ public class Main extends Activity {
                 o.writeInt(2);
                 runOnUiThread(() -> showKeyboard(s, o));
             } catch (IOException e) {
-                runOnUiThread(() -> toast(e instanceof Rejected ? "A не принял код" : "Не достучался до " + address));
+                runOnUiThread(() -> toast(e instanceof Rejected ? L.t("A не принял код") : L.t("Не достучался до ") + address));
             }
         }).start();
     }
@@ -844,7 +844,7 @@ public class Main extends Activity {
         root.setBackgroundColor(st.background());
         root.setFitsSystemWindows(true);
         TextView pad = new TextView(st.c);
-        pad.setText("Тачпад: повторяет экран A");
+        pad.setText(L.t("Тачпад: повторяет экран A"));
         pad.setGravity(Gravity.CENTER);
         GradientDrawable frame = new GradientDrawable();
         frame.setStroke(3, 0x88888888);
@@ -853,7 +853,7 @@ public class Main extends Activity {
         pad.setOnTouchListener((v, e) -> { send(e, v.getWidth(), v.getHeight()); return true; });
         root.addView(pad, new LinearLayout.LayoutParams(-1, 0, 2));
         Button exit = st.button();
-        exit.setText("Отключиться");
+        exit.setText(L.t("Отключиться"));
         exit.setOnClickListener(v -> {
             try { s.close(); } catch (IOException ignored) { }
             recreate();
@@ -925,9 +925,9 @@ public class Main extends Activity {
             MediaCodec decoder = null;
             Socket ready = first;
             first = null;
-            status("Подключаюсь к " + host);
+            status(L.t("Подключаюсь к ") + host);
             try (Socket s = ready != null ? ready : handshake(host)) {
-                status("Связь есть, жду настройки видео");
+                status(L.t("Связь есть, жду настройки видео"));
                 socket = s;
                 var hello = new DataOutputStream(s.getOutputStream());
                 hello.writeInt(external ? 4 : right ? 1 : 0);
@@ -983,7 +983,7 @@ public class Main extends Activity {
                             if (!shown) { shown = true; waiting(false); }
                         }
                     } catch (IllegalStateException e) {
-                        if (alive) { problem = "декодер: " + e.getMessage(); status(codec); waiting(true); }
+                        if (alive) { problem = L.t("декодер: ") + e.getMessage(); status(codec); waiting(true); }
                     }
                 }).start();
                 int flags = MediaCodec.BUFFER_FLAG_CODEC_CONFIG;
@@ -996,7 +996,7 @@ public class Main extends Activity {
                     }
                     byte[] data = new byte[length];
                     in.readFully(data);
-                    if (packets++ % 15 == 0) status(codec + "\nпакетов получено: " + packets);
+                    if (packets++ % 15 == 0) status(codec + L.t("\nпакетов получено: ") + packets);
                     int i = d.dequeueInputBuffer(-1);
                     d.getInputBuffer(i).put(data);
                     d.queueInputBuffer(i, 0, data.length, System.nanoTime() / 1000, flags);
@@ -1004,10 +1004,10 @@ public class Main extends Activity {
                 }
             } catch (Rejected e) {
                 alive = false;
-                runOnUiThread(() -> { toast("A не принял код"); recreate(); });
+                runOnUiThread(() -> { toast(L.t("A не принял код")); recreate(); });
             } catch (Exception e) {
                 problem = e.getClass().getSimpleName() + ": " + e.getMessage();
-                status("Переподключаюсь");
+                status(L.t("Переподключаюсь"));
                 if (alive) { waiting(true); SystemClock.sleep(1000); }
             } finally {
                 out = null;

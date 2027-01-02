@@ -13,6 +13,7 @@ struct Root: View {
     @AppStorage("size") private var size = 390.0
     @AppStorage("buttons") private var buttons = true
     @AppStorage("awake") private var awake = true
+    @AppStorage("right") private var right = false
     @State private var link: Link?
     @State private var error = ""
     @State private var settings = false
@@ -43,18 +44,22 @@ struct Root: View {
             VStack(spacing: 18) {
                 Image(systemName: "rectangle.split.2x1.fill").font(.system(size: 64))
                 Text("FoldGlue").font(.largeTitle.bold())
-                Text("Внешний экран раскладушки").opacity(0.7)
+                Text(tr("Внешний экран раскладушки")).opacity(0.7)
                 Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")).font(.caption).opacity(0.6)
+                Picker(tr("Роль"), selection: $right) {
+                    Text(tr("Правый (B)")).tag(true)
+                    Text(tr("Внешний (C)")).tag(false)
+                }.pickerStyle(.segmented)
                 VStack(spacing: 12) {
-                    field("wifi", "IP телефона A", $ip, .numbersAndPunctuation)
-                    field("key.fill", "Код с телефона A", $code, .numberPad)
+                    field("wifi", tr("IP телефона A"), $ip, .numbersAndPunctuation)
+                    field("key.fill", tr("Код с телефона A"), $code, .numberPad)
                 }.padding().glassCard()
-                Button(action: connect) { Label("Подключиться", systemImage: "link").frame(maxWidth: .infinity) }
+                Button(action: connect) { Label(tr("Подключиться"), systemImage: "link").frame(maxWidth: .infinity) }
                     .glassButton(prominent: true).controlSize(.large)
-                Button { settings = true } label: { Label("Настройки", systemImage: "slider.horizontal.3") }.glassButton()
+                Button { settings = true } label: { Label(tr("Настройки"), systemImage: "slider.horizontal.3") }.glassButton()
                 if !error.isEmpty { Text(error).foregroundStyle(.yellow).multilineTextAlignment(.center) }
-                if error.contains("локальной сети") {
-                    Button("Открыть настройки") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }.glassButton()
+                if error.contains(tr("локальной сети")) {
+                    Button(tr("Открыть настройки")) { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }.glassButton()
                 }
             }.padding(28).foregroundStyle(.white)
         }
@@ -70,19 +75,19 @@ struct Root: View {
     private var options: some View {
         NavigationStack {
             Form {
-                Section("Картинка (со следующего подключения)") {
-                    Text("Качество: \(Int(quality))%")
+                Section(tr("Картинка (со следующего подключения)")) {
+                    Text(tr("Качество") + ": \(Int(quality))%")
                     Slider(value: $quality, in: 50...100, step: 10)
-                    Text("Ширина стола: \(Int(size)) (больше = мельче)")
+                    Text(tr("Ширина стола") + ": \(Int(size))")
                     Slider(value: $size, in: 320...520, step: 10)
                 }
-                Section("Управление") {
-                    Toggle("Кнопки внизу", isOn: $buttons)
-                    Toggle("Не гасить экран", isOn: $awake)
+                Section(tr("Управление")) {
+                    Toggle(tr("Кнопки внизу"), isOn: $buttons)
+                    Toggle(tr("Не гасить экран"), isOn: $awake)
                 }
             }
-            .navigationTitle("Настройки")
-            .toolbar { Button("Готово") { settings = false } }
+            .navigationTitle(tr("Настройки"))
+            .toolbar { Button(tr("Готово")) { settings = false } }
         }
     }
 
@@ -98,7 +103,7 @@ struct Root: View {
                     key("power") { disconnect() }
                 }.padding(.vertical, 12).glassCard().padding(8)
             } else {
-                Button("Отключиться") { disconnect() }.font(.caption2).padding(2)
+                Button(tr("Отключиться")) { disconnect() }.font(.caption2).padding(2)
             }
         }
         .background(Color.black)
@@ -110,9 +115,9 @@ struct Root: View {
     }
 
     private func connect() {
-        guard let pin = Int32(code) else { error = "Введи код"; return }
+        guard let pin = Int32(code) else { error = tr("Введи код"); return }
         error = ""
-        let new = Link(host: ip.trimmingCharacters(in: .whitespaces), pin: pin)
+        let new = Link(host: ip.trimmingCharacters(in: .whitespaces), pin: pin, right: right)
         new.failed = { message in sleep(false); error = message; link = nil }
         new.folded = { shut in sleep(!shut) }
         link = new
@@ -139,6 +144,8 @@ struct Root: View {
 final class Link {
     let host: String
     let pin: Int32
+    let right: Bool
+    var mode = 0
     var failed: (String) -> Void = { _ in }
     var folded: (Bool) -> Void = { _ in }
     var dark = false
@@ -146,7 +153,7 @@ final class Link {
     private var generation = 0
     private let writer = DispatchQueue(label: "write")
 
-    init(host: String, pin: Int32) { self.host = host; self.pin = pin }
+    init(host: String, pin: Int32, right: Bool) { self.host = host; self.pin = pin; self.right = right }
 
     func close() {
         generation += 1
@@ -186,11 +193,13 @@ final class Link {
             func int() -> Int? { read(4).map { $0.reduce(0) { $0 << 8 | Int($1) } } }
 
             send(bytes(0x464F4C44) + bytes(pin))
-            guard int() == 0x464F4C44, read(1)?.first == 1 else { fail("A не принял код"); return }
+            guard int() == 0x464F4C44, read(1)?.first == 1 else { fail(tr("A не принял код")); return }
             let across = Int32(UserDefaults.standard.object(forKey: "size") as? Double ?? 390)
-            send(bytes(4) + bytes(width) + bytes(height) + bytes(width * 160 / across))
-            guard int() != nil, let length = int(), let config = read(length) else { fail("A не прислал видео"); return }
+            if right { send(bytes(1)) }
+            else { send(bytes(4) + bytes(width) + bytes(height) + bytes(width * 160 / across)) }
+            guard let layout = int(), let length = int(), let config = read(length) else { fail(tr("A не прислал видео")); return }
 
+            mode = layout
             let sets = units(config)
             var format: CMVideoFormatDescription?
             if sets.count >= 2 {
@@ -204,7 +213,7 @@ final class Link {
                     }
                 }
             }
-            guard let format else { fail("Непонятный формат видео"); return }
+            guard let format else { fail(tr("Непонятный формат видео")); return }
 
             while mine == generation, let raw = int() {
                 let size = Int(Int32(truncatingIfNeeded: raw))
@@ -237,7 +246,7 @@ final class Link {
                 if layer.sampleBufferRenderer.status == .failed { layer.sampleBufferRenderer.flush() }
                 layer.sampleBufferRenderer.enqueue(sample)
             }
-            fail("Связь потеряна")
+            fail(tr("Связь потеряна"))
         }
     }
 
@@ -261,8 +270,8 @@ func diagnose(_ host: String, _ done: @escaping (String) -> Void) {
         finished = true
         let denied = probe.currentPath?.unsatisfiedReason == .localNetworkDenied
         probe.cancel()
-        done(denied ? "Нет доступа к локальной сети. Включи его для FoldGlue в настройках."
-                    : "Не достучался до \(host). Проверь IP и что склейка на A запущена.")
+        done(denied ? tr("Нет доступа к локальной сети. Включи его для FoldGlue в настройках.")
+                    : tr("Не достучался до ") + host + ". " + tr("Проверь IP и что склейка на A запущена."))
     }
     probe.stateUpdateHandler = { state in
         if case .ready = state { finish() }
@@ -303,6 +312,7 @@ final class VideoView: UIView {
         self.link = link
         super.init(frame: .zero)
         isMultipleTouchEnabled = true
+        if link.right { (layer as! AVSampleBufferDisplayLayer).videoGravity = .resize }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -329,7 +339,11 @@ final class VideoView: UIView {
         var data = Data([0, action, UInt8(index), UInt8(fingers.count)])
         for (id, touch) in fingers.enumerated() {
             let p = touch.location(in: self)
-            let x = Float(p.x / bounds.width * sent.width), y = Float(p.y / bounds.height * sent.height)
+            var x = Float(p.x / bounds.width * sent.width), y = Float(p.y / bounds.height * sent.height)
+            if link.right { // правая (или нижняя) половина общего стола
+                let u = Float(p.x / bounds.width), v = Float(p.y / bounds.height)
+                if link.mode == 1 { x = u * 1600; y = 720 + v * 720 } else { x = 720 + u * 720; y = v * 1600 }
+            }
             data += bytes(Int32(id)) + bytes(Int32(bitPattern: x.bitPattern)) + bytes(Int32(bitPattern: y.bitPattern))
         }
         link.send(data)
@@ -374,4 +388,11 @@ extension View {
             if prominent { buttonStyle(.borderedProminent) } else { buttonStyle(.bordered) }
         }
     }
+}
+
+private let english: [String: String] = ["Мбит/с": "Mbit/s", " СЛОЖИ СЕЙЧАС (": " FOLD NOW (", " из 5)": " of 5)", " из 5): ": " of 5): ", " с (0 = никогда)": " s (0 = never)", "/5, наклон ": "/5, tilt ", "A не принял код (после 5 ошибок ждать 5 минут)": "A rejected the code (after 5 errors wait 5 minutes)", "A не принял код": "A rejected the code", "A не прислал видео": "A sent no video", "Готово: приближение ": "Done: proximity ", "Не вышло: датчики не видят складывание": "Failed: sensors do not see folding", "РАЗЛОЖИ": "UNFOLD", "IP телефона A": "Phone A IP", "IP-телефона-A": "phone-A-IP", "Shizuku не запущен. Открыть его?": "Shizuku is not running. Open it?", "Shizuku не скачан. Открыть страницу загрузки?": "Shizuku is not installed. Open the download page?", "\nShizuku не запущен": "\nShizuku is not running", "\nОшибка: ": "\nError: ", "\nпакетов получено: ": "\npackets received: ", "iPhone как обложка (Safari, та же сеть):\nhttp://": "iPhone as cover screen (Safari, same network):\nhttp://", "Битрейт на половину": "Bitrate per half", "Введи код": "Enter the code", "Видимость": "Opacity", "Внешний экран раскладушки": "Foldable companion screen", "Готово": "Done", "Громкость и яркость как на A": "Volume and brightness follow A", "Дизайн": "Design", "Жду телефон B": "Waiting for phone B", "Закрыть": "Close", "Запускаю сервер…": "Starting server…", "Запустить": "Start", "Искать телефон A": "Find phone A", "Ищу прошлый телефон A…": "Looking for the last phone A…", "Калибр.": "Calib.", "Калибровка: 5 раз. Приготовься": "Calibration: 5 times. Get ready", "Картинка (со следующего подключения)": "Picture (next connection)", "Качество картинки": "Picture quality", "Клавиатура (режим ноутбука)": "Keyboard (laptop mode)", "Кнопки внизу": "Bottom buttons", "Код для B: ": "Code for B: ", "Код с телефона A": "Code from phone A", "Копировать": "Copy", "На телефоне B": "On phone B", "Настройки": "Settings", "Не вышло": "Failed", "Не гасить экран": "Keep screen on", "Не достучался до ": "Cannot reach ", "Не запустилось": "Failed to start", "Непонятный формат видео": "Unknown video format", "Нет доступа к локальной сети. Включи его для FoldGlue в настройках.": "No local network access. Enable it for FoldGlue in Settings.", "Нечем открыть": "No app to open it", "Отключиться": "Disconnect", "Открыть настройки": "Open Settings", "Открыть": "Open", "Отмена": "Cancel", "Панель кнопок (на этом телефоне)": "Button panel (this phone)", "Передавать звук на B": "Send sound to B", "Переподключаюсь": "Reconnecting", "Плотность (меньше = мельче)": "Density (lower = smaller)", "Подключаюсь к ": "Connecting to ", "Подключиться": "Connect", "Показать без B": "Show without B", "Приготовься складывать (": "Get ready to fold (", "Прятать через": "Hide after", "Разложи и подожди": "Unfold and wait", "Разреши доступ и нажми ещё раз": "Allow access and tap again", "Режим ноутбука (A горизонтально)": "Laptop mode (A landscape)", "Сбросить всё": "Reset all", "Связь есть, жду настройки видео": "Connected, waiting for video", "Связь потеряна": "Connection lost", "Сервер завершился, код ": "Server exited, code ", "Сервер не ответил за 10 секунд.\n": "Server did not answer in 10 seconds.\n", "Складывание по датчикам (на A и B)": "Detect folding by sensors (A and B)", "Стучусь к A…": "Knocking on A…", "Сюда": "Here", "Тачпад: повторяет экран A": "Touchpad: mirrors screen A", "Твой девайс нашелся но еще не передал кадр!": "Your device was found but has not sent a frame yet!", "Телефон A (левый)": "Phone A (left)", "Телефон A не найден. Он запущен и в той же сети?": "Phone A not found. Is it running on the same network?", "Телефон A": "Phone A", "Телефон B (правый)": "Phone B (right)", "Телефон B": "Phone B", "Телефон C (внешний экран)": "Phone C (external screen)", "Тест (один телефон)": "Test (one phone)", "Туда": "Back there", "Тёмная тема": "Dark theme", "Управление": "Controls", "Экран (на телефоне A, со следующего запуска)": "Screen (phone A, next start)", "декодер: ": "decoder: ", "локальной сети": "local network", "чужой сервер": "foreign server", "Пробел": "Space", "Стереть": "Delete", "Ввод": "Enter", "СЛОЖИ СЕЙЧАС": "FOLD NOW", "Качество": "Quality", "Ширина стола": "Desk width", "Проверь IP и что склейка на A запущена.": "Check the IP and that A is running.", "Роль": "Role", "Правый (B)": "Right half (B)", "Внешний (C)": "External (C)"]
+
+/// Русский для русской системы, иначе английский.
+func tr(_ s: String) -> String {
+    Locale.preferredLanguages.first?.hasPrefix("ru") == true ? s : english[s] ?? s
 }

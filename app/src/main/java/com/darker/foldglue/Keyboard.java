@@ -36,10 +36,10 @@ class Keyboard extends LinearLayout {
         add(last, "Shift", 2, () -> { shift = !shift; build(); });
         add(last, russian ? "EN" : "RU", 1, () -> { russian = !russian; build(); });
         add(last, ",", 1, () -> out.text(","));
-        add(last, "Пробел", 4, () -> out.key(KeyEvent.KEYCODE_SPACE));
+        add(last, L.t("Пробел"), 4, () -> out.key(KeyEvent.KEYCODE_SPACE));
         add(last, ".", 1, () -> out.text("."));
-        add(last, "Стереть", 2, () -> out.key(KeyEvent.KEYCODE_DEL));
-        add(last, "Ввод", 2, () -> out.key(KeyEvent.KEYCODE_ENTER));
+        add(last, L.t("Стереть"), 2, () -> out.key(KeyEvent.KEYCODE_DEL));
+        add(last, L.t("Ввод"), 2, () -> out.key(KeyEvent.KEYCODE_ENTER));
     }
 
     private LinearLayout line() {
